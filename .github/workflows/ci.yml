@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse (PowerShell 7)
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\AEV.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Host "::error file=AEV.ps1,line=$($_.Extent.StartLineNumber)::$($_.Message)" }; exit 1 }
+          Write-Host 'Parsed OK'
+
+      - name: Parse (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\AEV.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Host "::error file=AEV.ps1,line=$($_.Extent.StartLineNumber)::$($_.Message)" }; exit 1 }
+          Write-Host 'Parsed OK'
+
+      - name: Load XAML (WPF)
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+          $src = Get-Content -Path .\AEV.ps1 -Raw
+          $m = [regex]::Match($src, "\[xml\]\`$Xaml = @'\r?\n(.*?)\r?\n'@", 'Singleline')
+          if (-not $m.Success) { throw 'XAML block not found' }
+          [xml]$x = $m.Groups[1].Value
+          $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
+          Write-Host "XAML loaded: $($window.GetType().FullName)"
+
+      - name: Demo tenant smoke test (headless)
+        shell: powershell
+        run: .\tests\Test-Demo.ps1 -OutputPath .\out\demo
+
+      - name: Upload demo reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aev-demo-reports
+          path: out/demo
+          if-no-files-found: ignore
+
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          $results = Invoke-ScriptAnalyzer -Path .\AEV.ps1, .\build\Build-Exe.ps1, .\tests\Test-Demo.ps1 -Severity Error
+          $results | Format-Table -AutoSize
+          if ($results) { exit 1 }

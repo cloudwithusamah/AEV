@@ -1,0 +1,14 @@
+# Build output
+dist/
+*.exe
+
+# Exports produced while testing
+AEV-*.csv
+AEV-*.html
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+out/
