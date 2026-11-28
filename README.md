@@ -15,6 +15,8 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 
 <sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk">azureblog.co.uk</a></sub>
 
+<a href="docs/media/AEV-demo.mp4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour" width="820"></a>
+
 </div>
 
 <!-- Screenshots: save docs/screenshots/overview-light.png and overview-dark.png after your first run, then remove this comment wrapper.
