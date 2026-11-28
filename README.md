@@ -199,6 +199,10 @@ This produces `dist\AEV.exe` with the AEV icon, using [ps2exe](https://github.co
 
 Ideas and votes welcome in [Issues](https://github.com/cloudwithusamah/AEV/issues).
 
+## How AEV is built
+
+AEV was built with help from AI coding tools. Every health check is reviewed and tested against real tenants, the app only uses read-only permissions, and the full source is here so you can check exactly what it does before you run it.
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). For security issues, please follow [SECURITY.md](SECURITY.md).
