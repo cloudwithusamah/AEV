@@ -57,6 +57,9 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-          $results = Invoke-ScriptAnalyzer -Path .\AEV.ps1, .\build\Build-Exe.ps1, .\tests\Test-Demo.ps1 -Severity Error
-          $results | Format-Table -AutoSize
-          if ($results) { exit 1 }
+          $files = '.\AEV.ps1', '.\build\Build-Exe.ps1', '.\build\New-ReleaseBundle.ps1', '.\tests\Test-Demo.ps1'
+          $results = @(foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Severity Error })
+          foreach ($r in $results) { Write-Host "::error file=$($r.ScriptName),line=$($r.Line)::$($r.RuleName): $($r.Message)" }
+          $results | Format-Table ScriptName, Line, RuleName, Message -AutoSize -Wrap
+          if ($results.Count) { exit 1 }
+          Write-Host 'PSScriptAnalyzer: no errors.'

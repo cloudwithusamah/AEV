@@ -9385,7 +9385,7 @@ $Ui.BtnOpenSettingsFolder.Add_Click({
     })
 $Ui.BtnGitHub.Add_Click({ Start-Process $RepoUrl })
 $Ui.BtnAzureBlog.Add_Click({ Start-Process 'https://azureblog.co.uk' })
-$Ui.LinkAzureBlog.Add_RequestNavigate({ param($sender, $e) Start-Process $e.Uri.AbsoluteUri; $e.Handled = $true })
+$Ui.LinkAzureBlog.Add_RequestNavigate({ param($src, $e) Start-Process $e.Uri.AbsoluteUri; $e.Handled = $true })
 $Ui.BtnViewTerms.Add_Click({ try { [void](Show-TermsDialog -Owner $Window) } catch { Show-Error $_ } })
 $Ui.BtnIssues.Add_Click({ Start-Process "$RepoUrl/issues" })
 
