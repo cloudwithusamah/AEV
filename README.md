@@ -17,6 +17,14 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 
 <a href="docs/media/AEV-demo.mp4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour" width="820"></a>
 
+
+
+https://github.com/user-attachments/assets/e6e92d27-3941-4392-9c89-b0acb4f41d1b
+
+
+
+
+
 </div>
 
 <!-- Screenshots: save docs/screenshots/overview-light.png and overview-dark.png after your first run, then remove this comment wrapper.
