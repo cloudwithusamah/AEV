@@ -15,17 +15,9 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 
 <sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk">azureblog.co.uk</a></sub>
 
-<a href="https://www.youtube.com/watch?v=q52TcU0AYB4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour on YouTube" width="820"></a>
-
-<sub>▶ <a href="https://www.youtube.com/watch?v=q52TcU0AYB4">Watch the 2-minute tour on YouTube</a></sub>
-
-
-
 https://github.com/user-attachments/assets/e6e92d27-3941-4392-9c89-b0acb4f41d1b
 
-
-
-
+<sub>▶ Prefer YouTube? <a href="https://www.youtube.com/watch?v=q52TcU0AYB4">Watch the tour in full HD with chapters</a></sub>
 
 </div>
 
