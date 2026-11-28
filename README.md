@@ -85,6 +85,16 @@ No tenant handy, or want to see AEV before you consent to anything? Click **Expl
 
 The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with realistic sample data in every view: users and guests, licences with waste, Conditional Access gaps, Secure Score history, Intune devices, risky app consents, service incidents, plus an Azure estate with 64 Arc servers. Change tracking and trends are pre-populated. No sign-in, no Graph module and no network calls are needed, and nothing is written to disk. `-Demo` also works with `-Report`, so you can see what the HTML, PDF and Excel reports look like.
 
+## Download
+
+**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
+
+### Why does Windows warn me?
+
+New apps without a code-signing reputation can show **"Windows protected your PC"** (Microsoft Defender SmartScreen). Select **More info > Run anyway**, or run `AEV.ps1` directly from PowerShell instead.
+
+Free code signing for AEV's Windows releases is being set up through [SignPath.io](https://signpath.io), with a certificate from [SignPath Foundation](https://signpath.org). Once that's in place, `AEV.exe` will be signed and the warning will go away. See the [code signing policy](docs/CODE_SIGNING.md).
+
 ## Quick start
 
 1. **Download** `AEV.exe` (or `AEV.ps1`) from the [latest release](https://github.com/cloudwithusamah/AEV/releases/latest).
@@ -188,6 +198,10 @@ Ideas and votes welcome in [Issues](https://github.com/cloudwithusamah/AEV/issue
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). For security issues, please follow [SECURITY.md](SECURITY.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) (application in progress). Details: [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
 
 ## Terms of use
 
