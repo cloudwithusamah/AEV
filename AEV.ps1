@@ -4999,7 +4999,7 @@ if ($Report) {
                       <TextBlock x:Name="AboutVersion" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0"/>
                       <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Foreground="{DynamicResource TextSecondary}"
                                  Text="An open-source, all-in-one dashboard for your Microsoft cloud estate. Built with PowerShell and WPF, powered by Microsoft Graph."/>
-                      <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource TextSecondary}"><Run Text="An "/><Hyperlink x:Name="LinkAzureBlog" NavigateUri="https://azureblog.co.uk" Foreground="{DynamicResource Accent}">azureblog.co.uk</Hyperlink><Run Text=" project by Usamah Ali."/></TextBlock>
+                      <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource TextSecondary}"><Run Text="An "/><Hyperlink x:Name="LinkAzureBlog" NavigateUri="https://azureblog.co.uk/aev/" Foreground="{DynamicResource Accent}">azureblog.co.uk</Hyperlink><Run Text=" project by Usamah Ali."/></TextBlock>
                       <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <Button x:Name="BtnGitHub" Style="{StaticResource StandardButton}">
                           <StackPanel Orientation="Horizontal">
@@ -9384,7 +9384,7 @@ $Ui.BtnOpenSettingsFolder.Add_Click({
         Start-Process explorer.exe $SettingsDir
     })
 $Ui.BtnGitHub.Add_Click({ Start-Process $RepoUrl })
-$Ui.BtnAzureBlog.Add_Click({ Start-Process 'https://azureblog.co.uk' })
+$Ui.BtnAzureBlog.Add_Click({ Start-Process 'https://azureblog.co.uk/aev/' })
 $Ui.LinkAzureBlog.Add_RequestNavigate({ param($src, $e) Start-Process $e.Uri.AbsoluteUri; $e.Handled = $true })
 $Ui.BtnViewTerms.Add_Click({ try { [void](Show-TermsDialog -Owner $Window) } catch { Show-Error $_ } })
 $Ui.BtnIssues.Add_Click({ Start-Process "$RepoUrl/issues" })

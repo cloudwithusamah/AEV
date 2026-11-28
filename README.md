@@ -13,7 +13,7 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![azureblog.co.uk](https://img.shields.io/badge/an-azureblog.co.uk%20project-0A5BD3)](https://azureblog.co.uk)
 
-<sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk">azureblog.co.uk</a></sub>
+<sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk/aev/">azureblog.co.uk/aev</a></sub>
 
 <a href="https://www.youtube.com/watch?v=q52TcU0AYB4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour on YouTube" width="820"></a>
 
@@ -91,7 +91,7 @@ The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with real
 
 ## Download
 
-**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
+**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
 
 ### Why does Windows warn me?
 
