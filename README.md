@@ -15,7 +15,9 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 
 <sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk">azureblog.co.uk</a></sub>
 
-<a href="docs/media/AEV-demo.mp4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour" width="820"></a>
+<a href="https://www.youtube.com/watch?v=q52TcU0AYB4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour on YouTube" width="820"></a>
+
+<sub>▶ <a href="https://www.youtube.com/watch?v=q52TcU0AYB4">Watch the 2-minute tour on YouTube</a></sub>
 
 
 
@@ -97,7 +99,7 @@ The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with real
 
 ## Download
 
-**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
+**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
 
 ### Why does Windows warn me?
 
