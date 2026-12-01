@@ -2,6 +2,11 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-01
+
+### Fixed
+- **Sign in** failed in `AEV.exe` with "InteractiveBrowserCredential authentication failed: A window handle must be configured" ([#5](https://github.com/cloudwithusamah/AEV/issues/5)). Recent versions of the Microsoft.Graph.Authentication module sign in through the Windows sign-in broker (WAM) by default, and WAM needs a parent window that the exe doesn't have. AEV now uses the normal browser sign-in for its own connection and puts your Graph sign-in setting back afterwards.
+
 ## [1.3.0] - 2026-11-28
 
 ### Added

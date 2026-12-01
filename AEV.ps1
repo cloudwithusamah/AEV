@@ -117,7 +117,7 @@ $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]:
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.3.0'
+$AppVersion  = '1.3.1'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -340,6 +340,33 @@ If these terms change, AEV will ask you to read and accept the new version befor
 ## 9. Accepting these terms
 By selecting "Agree and continue" you confirm that you have read and accept these terms, and that you are authorised to review the environments you connect AEV to. If you do not agree, select "Decline" and do not use AEV.
 '@
+
+# Newer Microsoft.Graph.Authentication versions sign in through the Windows broker (WAM) by default.
+# WAM needs a parent window handle, which AEV.exe (no console window) can't provide:
+# "InteractiveBrowserCredential authentication failed: A window handle must be configured".
+# Use the system browser for AEV's own sign-in, and put the user's setting back afterwards.
+function Use-AevBrowserSignIn {
+    param([scriptblock]$Connect)
+    $prev = $null; $changed = $false
+    try {
+        $cmd = Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Parameters.ContainsKey('DisableLoginByWAM')) {
+            try { $prev = (Get-MgGraphOption -ErrorAction Stop).DisableLoginByWAM } catch { }
+            if ($prev -ne $true) { Set-MgGraphOption -DisableLoginByWAM $true -ErrorAction Stop | Out-Null; $changed = $true }
+        }
+    }
+    catch { try { Write-AevLog "Could not switch Graph sign-in to the browser: $($_.Exception.Message)" } catch { } }
+    try { & $Connect }
+    catch {
+        if ($_.Exception.Message -match 'window handle') {
+            throw "Microsoft sign-in could not open. Your Microsoft.Graph.Authentication module is trying to use the Windows sign-in broker, which AEV.exe can't host. Update the module (Update-Module Microsoft.Graph.Authentication) or run AEV.ps1 from PowerShell instead.`n`nDetails: $($_.Exception.Message)"
+        }
+        throw
+    }
+    finally {
+        if ($changed) { try { Set-MgGraphOption -DisableLoginByWAM ([bool]$prev) -ErrorAction Stop | Out-Null } catch { } }
+    }
+}
 
 function Test-TermsAccepted { "$($script:Settings.TermsAccepted)" -eq $TermsVersion }
 
@@ -3714,7 +3741,7 @@ function Invoke-AevHeadless {
     if ($Demo) { Write-Host "AEV $AppVersion - building a report from the built-in demo tenant..."; $ctx = $null }
     else {
         Write-Host "AEV $AppVersion - signing in..."
-        Connect-MgGraph @connect
+        if ($CertificateThumbprint) { Connect-MgGraph @connect } else { Use-AevBrowserSignIn { Connect-MgGraph @connect } }
         $ctx = Get-MgContext
     }
     $sync = [hashtable]::Synchronized(@{
@@ -9217,7 +9244,7 @@ function Invoke-SignIn {
         $params = @{ Scopes = $Scopes; NoWelcome = $true; ErrorAction = 'Stop' }
         $t = Get-AevSetting 'TenantId'; if ($t) { $params['TenantId'] = $t }
         $c = Get-AevSetting 'ClientId'; if ($c) { $params['ClientId'] = $c }
-        Connect-MgGraph @params
+        Use-AevBrowserSignIn { Connect-MgGraph @params }
         Start-Collection
     }
     catch { Set-Busy $false; Show-Error $_ }
