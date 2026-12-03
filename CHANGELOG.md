@@ -27,6 +27,7 @@ The biggest release so far. Three new pages, live dashboards, and the features p
 - `-SelfTest`: builds every page, dashboard and dialog against the demo tenant. CI now runs it on every change, so interface code is exercised before each release.
 
 ### Changed
+- **Overview rebuilt as a first screen.** The health score, the headline and a "Fix first" list sit at the top, followed by "Worth knowing" (money on unused licences, expiring secrets and certificates, attack paths, findings with no owner) and recent changes. Tiles now fill the full width and show the first six, with a button for the rest.
 - **Health score is now a curve, not a straight line.** The old score took a fixed amount off for each finding and sat at 0 for any busy tenant, so fixing things changed nothing. It now falls more slowly the longer the list, which means every fix moves the number. Your score will change once after this update, and the trend line will show a step on that day.
 - **Terms of Use 1.1.** The privacy section now covers alert webhooks, ticket links and in-app updates, which only run if you set them up or ask for them. AEV asks you to accept the new terms once.
 

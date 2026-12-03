@@ -6804,7 +6804,7 @@ function New-OverviewPage {
     $wk = New-Object System.Collections.Generic.List[object]
     try {
         $save = 0; foreach ($r in @(Get-LicenceOptimiser)) { $save += [double]$r._Monthly }
-        if ($save -gt 0) { $wk.Add(@{ G = 0xE8C7; K = 'Good'; V = ('{0}{1:N0}' -f $m.Currency, $save); T = 'a month in licences you could reclaim'; P = 'Insights' }) }
+        if ($save -gt 0) { $wk.Add(@{ G = 0xE8C7; K = 'Good'; V = ('{0}{1:N0}' -f $m.Currency, $save); T = 'a month on licences nobody uses, spare seats included'; P = 'Insights' }) }
     } catch { Write-AevLog "Overview savings: $($_.Exception.Message)" }
     try {
         $cred = @(Get-CredentialItems $m)
