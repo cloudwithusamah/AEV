@@ -3090,7 +3090,7 @@ $CollectorScript = {
 
         # ---- health score and chart data -------------------------------------------------------------
         $lowCount = @($findingRows | Where-Object { $_.Severity -eq 'Low' }).Count
-        $healthScore = Get-AevHealthScore $high $med $lowCount
+        $healthScore = [int][math]::Round(100 / (1 + (((10 * $high) + (3 * $med) + $lowCount) / 100)))   # same curve as Get-AevHealthScore; this block runs in its own runspace
         $chartSecureScore = @(foreach ($sc in ($scores | Sort-Object { ConvertTo-DateSafe $_.createdDateTime })) {
                 $dt = ConvertTo-DateSafe $sc.createdDateTime
                 if ($dt -and $sc.maxScore) { [pscustomobject]@{ Label = $dt.ToString('d MMM'); Value = (Get-Pct $sc.currentScore $sc.maxScore) } }
