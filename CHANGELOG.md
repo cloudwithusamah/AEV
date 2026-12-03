@@ -2,6 +2,72 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2026-12-03
+
+### Fixed
+- **Guest invitations always showed under Data gaps** ([#7](https://github.com/cloudwithusamah/AEV/issues/7)). AEV asked for 90 days of directory audit logs, but Entra ID keeps 30 (7 on the free tier) and rejects an older start date. It now asks for 30 days and falls back to the earliest date Entra allows. The sections are labelled "last 30 days".
+- **Copilot usage always showed under Data gaps** ([#8](https://github.com/cloudwithusamah/AEV/issues/8)). Microsoft moved the Copilot usage report to a version that takes a 28-day period and rejects 30. AEV now asks for 28 days and falls back to 30 on tenants still on the old version.
+- **Mail forwarding failed with "access denied" on interactive sign-in** ([#9](https://github.com/cloudwithusamah/AEV/issues/9)). Microsoft Graph only lets a signed-in person read their own inbox rules, even as a Global Administrator, so this check can only run with app-only sign-in. AEV now skips it on interactive sign-in and says why in a note, instead of reporting a failure. The External forwarding tile and CIS 6.2.1 show "n/a" rather than a misleading zero. README and docs/PERMISSIONS.md say so too.
+
+Thanks to livewire-it on GitHub for three precise reports.
+
+## [1.4.1] - 2026-12-03
+
+### Added
+- **Microsoft Store edition.** The same app, packaged for the Store: installed and updated by Windows, signed by Microsoft (no SmartScreen warning), and with the Microsoft Graph and Az.Accounts PowerShell modules inside the package, so it never downloads or installs anything at run time. In-app updating is switched off in this edition because the Store handles it. Scheduled reports use the `aev` command, which survives updates.
+- A `Modules` folder beside AEV is now used automatically when present, which also helps on PCs that cannot reach the PowerShell Gallery.
+- CI builds the Store package, installs it and runs the full interface self-test from inside the package on every change.
+
+## [1.4.0] - 2026-12-03
+
+The biggest release so far. Three new pages, live dashboards, and the features people asked for on Reddit and GitHub.
+
+### Added
+- **Actions page.** A remediation tracker for every high and medium finding: owner, due date, status, ticket reference and notes, with overdue items first. Export it as CSV.
+- **Accept a risk.** Give a reason and a review date and the finding stops counting against the health score. Accepted risks are listed in a risk register and come back automatically when the review date passes.
+- **Ticket from a finding.** One click copies the finding, why it matters and how to fix it, and opens your ticket system (ServiceNow, Jira, Azure DevOps, GitHub or any link with `{title}` and `{body}`).
+- **What changed.** A digest of changes since the previous refresh at the top of the Actions page.
+- **Portfolio page (multi-tenant).** Every tenant you have opened in AEV on one screen: health, Secure Score, findings, MFA coverage, compliance, trend and when it was last refreshed. Compare any two tenants side by side, and measure the others against a baseline tenant to see drift.
+- **Insights page.** Attack paths (weaknesses that combine into a route to admin rights), Conditional Access gap analysis against Microsoft's recommended templates, an identity hygiene score for every member, a licence optimiser with monthly and annual savings, Azure cost anomalies, and a map of where sign-ins come from.
+- **Expiring credentials report.** App registration secrets and certificates, SAML signing certificates and Key Vault items in one report. Save it from Insights, or schedule it with `-Report -Only Credentials`.
+- **Alerts to Teams, Slack or any webhook** when a notification rule trips, from the app and from scheduled reports.
+- **Dashboards:** a Trends board, a time-range picker (7, 30, 90 days or all history), build your own boards from any widget, and share a self-contained interactive web page of the estate.
+- **Live wallboard.** Auto-refresh every 15 minutes to 2 hours, choose which boards cycle, and an always-dark option for wall screens.
+- **Command palette.** Ctrl+K now runs actions as well as searching. Type `>` to list every command.
+- **Check my setup.** Tests modules, permissions, network and policy in one click, and copies diagnostics with tenant IDs, email addresses and your user name removed.
+- **Read-only app registration.** Generates a script that creates your own single-tenant, read-only app, for organisations that will not consent to the shared Graph PowerShell app. AEV never runs it for you.
+- **Run in Azure (experimental).** A `-ManagedIdentity` switch and a ready-made Azure Automation runbook for scheduled reports with no PC left on.
+- **Report branding.** Your organisation's name, colour and logo on exported reports, board summaries and shared dashboards.
+- **Update from inside AEV.** The update notice now has an *Update now* button that runs the checksum-verified installer.
+- Screen reader names on navigation items and buttons.
+- `-SelfTest`: builds every page, dashboard and dialog against the demo tenant. CI now runs it on every change, so interface code is exercised before each release.
+
+### Changed
+- **Overview rebuilt as a first screen.** The health score, the headline and a "Fix first" list sit at the top, followed by "Worth knowing" (money on unused licences, expiring secrets and certificates, attack paths, findings with no owner) and recent changes. Tiles now fill the full width and show the first six, with a button for the rest.
+- **Health score is now a curve, not a straight line.** The old score took a fixed amount off for each finding and sat at 0 for any busy tenant, so fixing things changed nothing. It now falls more slowly the longer the list, which means every fix moves the number. Your score will change once after this update, and the trend line will show a step on that day.
+- **Terms of Use 1.1.** The privacy section now covers alert webhooks, ticket links and in-app updates, which only run if you set them up or ask for them. AEV asks you to accept the new terms once.
+
+## [1.3.3] - 2026-12-03
+
+### Added
+- **Install with PowerShell.** `irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 | iex` downloads the latest release, verifies its SHA256 checksum, installs it for the current user and adds a Start menu shortcut. `-Script` installs AEV.ps1 instead of the exe, and `-Desktop` adds a desktop shortcut. Run it again to update.
+- `AEV.ps1` released on its own is now included in `SHA256SUMS.txt`, and `install.ps1` is attached to each release.
+
+### Fixed
+- **No icon on AEV.exe.** Every size in the icon was PNG-compressed, which Windows Explorer often won't show for the small sizes it uses. The small sizes are now standard bitmaps, with PNG only at 256 px.
+- **AEV.exe couldn't load the Microsoft Graph module** on PCs with Windows' default PowerShell execution policy ("... Microsoft.Graph.Authentication.psm1 cannot be loaded because running scripts is disabled on this system"). AEV now allows scripts for its own process only, which needs no admin rights and changes nothing on the PC, and passes the same setting to the Azure sign-in helper. If Group Policy enforces a stricter policy, AEV explains what to ask IT for instead of showing a raw error.
+
+## [1.3.2] - 2026-12-03
+
+### Fixed
+- **Sign in** in `AEV.exe` still failed with "A window handle must be configured" for most people after 1.3.1 ([#5](https://github.com/cloudwithusamah/AEV/issues/5)). From Microsoft.Graph.Authentication 2.34.0, the Windows sign-in broker (WAM) is always used with the default Microsoft Graph Command Line Tools app, and the setting 1.3.1 relied on is ignored. AEV now gives the broker a window to attach to: a hidden console window owned by AEV's main window, the same set-up Windows Terminal and VS Code use. The Microsoft sign-in window opens over AEV.
+- Clearer messages when sign-in fails because the organisation requires admin consent, and sign-in errors are now written to the log.
+
+## [1.3.1] - 2026-12-01
+
+### Fixed
+- **Sign in** failed in `AEV.exe` with "InteractiveBrowserCredential authentication failed: A window handle must be configured" ([#5](https://github.com/cloudwithusamah/AEV/issues/5)). Recent versions of the Microsoft.Graph.Authentication module sign in through the Windows sign-in broker (WAM) by default, and WAM needs a parent window that the exe doesn't have. AEV now uses the normal browser sign-in for its own connection and puts your Graph sign-in setting back afterwards.
+
 ## [1.3.0] - 2026-11-28
 
 ### Added

@@ -13,7 +13,11 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![azureblog.co.uk](https://img.shields.io/badge/an-azureblog.co.uk%20project-0A5BD3)](https://azureblog.co.uk)
 
-<sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk">azureblog.co.uk</a></sub>
+<sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk/aev/">azureblog.co.uk/aev</a></sub>
+
+<a href="https://www.youtube.com/watch?v=q52TcU0AYB4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour on YouTube" width="820"></a>
+
+<sub>▶ <a href="https://www.youtube.com/watch?v=q52TcU0AYB4">Watch the 2-minute tour on YouTube</a></sub>
 
 </div>
 
@@ -49,7 +53,7 @@ Most IT teams answer "how healthy is our tenant?" by clicking through half a doz
 | **Devices** | Intune compliance, stale and unencrypted devices, Windows 10 to 11 by release, **Defender for Endpoint coverage and exposure**, app install failures, update rings, Autopilot, **patch level by release**, BitLocker keys not escrowed, Teams Rooms health |
 | **Groups & Teams** | Group types, Teams, dynamic groups, ownerless Microsoft 365 groups |
 | **Apps & SSO** | Expiring app secrets and certificates, SAML signing-certificate expiry, **risky OAuth consents and application permissions**, stale and ownerless app registrations |
-| **Collaboration** | SharePoint/OneDrive external sharing, licensed shared mailboxes, mailboxes near quota, public and ownerless Teams, **mail forwarded externally**, sensitivity labels, DLP alerts |
+| **Collaboration** | SharePoint/OneDrive external sharing, licensed shared mailboxes, mailboxes near quota, public and ownerless Teams, **mail forwarded externally** (scheduled reports with app-only sign-in), sensitivity labels, DLP alerts |
 | **Service Health** | Open incidents and advisories, per-service status, Message centre deadlines |
 | **Usage & Storage** | Active users per workload, mailbox, OneDrive and SharePoint storage, sites with no recent activity, **Microsoft 365 Copilot adoption** |
 | **Azure** (optional) | Month-to-date cost, **6-month trend and forecast**, VMs stopped but still billed, Advisor, orphaned disks and IPs, Defender for Cloud, **Backup coverage**, **reservations and savings plans**, **Policy compliance**, **Key Vault expiry**, **tag hygiene**, **internet-exposed management ports** |
@@ -66,6 +70,12 @@ Plus:
 - **Copy as PowerShell** on tables and findings: the Microsoft Graph SDK command that lists the same data.
 - **Export** any table to CSV, or the whole estate to an **HTML report, a PDF, or an Excel workbook** with every table as a sheet.
 - **Multi-tenant switcher** in the title bar for MSPs and multi-tenant organisations.
+- **Actions:** a remediation tracker with owners, due dates and tickets, plus a risk register for findings you choose to accept.
+- **Portfolio:** every tenant you manage on one screen, with side-by-side comparison and baseline drift.
+- **Insights:** attack paths, Conditional Access gap analysis, identity hygiene scores, a licence optimiser, Azure cost anomalies and a sign-in map.
+- **Alerts to Teams, Slack or any webhook**, and an expiring credentials report you can schedule on its own (`-Report -Only Credentials`).
+- **Build your own dashboards**, pick a time range, share an interactive web page, and run a live auto-refreshing wallboard.
+- **Command palette (Ctrl+K)**, a setup checker with redacted diagnostics, and a script to create your own read-only app registration.
 - **Headless mode** for scheduled reports, with optional email delivery, plus a **scheduled report wizard** in Settings.
 - **Board one-pager**: one A4 page with red/amber/green status per area, key measures and top priorities.
 - **Notification rules**: a Windows notification (and `[ALERT]` emails) when Secure Score drops, a Global Admin appears, new high findings show up and more.
@@ -84,6 +94,53 @@ No tenant handy, or want to see AEV before you consent to anything? Click **Expl
 ```
 
 The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with realistic sample data in every view: users and guests, licences with waste, Conditional Access gaps, Secure Score history, Intune devices, risky app consents, service incidents, plus an Azure estate with 64 Arc servers. Change tracking and trends are pre-populated. No sign-in, no Graph module and no network calls are needed, and nothing is written to disk. `-Demo` also works with `-Report`, so you can see what the HTML, PDF and Excel reports look like.
+
+## Download
+
+**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
+
+### Install with PowerShell
+
+**One line (recommended).** Downloads the latest `AEV.exe`, checks it against the release's SHA256 checksum, installs it for your account only (no admin rights) and adds a Start menu shortcut. Run it again at any time to update.
+
+```powershell
+irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 | iex
+```
+
+Prefer to read it first? [`install.ps1`](install.ps1) is short. Download it, read it, then run it:
+
+```powershell
+irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Desktop
+```
+
+**Install the script instead of the exe.** No SmartScreen prompt, and you run exactly the code you can read on GitHub:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1))) -Script -Desktop
+```
+
+**Just download it.** The latest release always has the same download links:
+
+```powershell
+# The exe
+Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/AEV.exe -OutFile AEV.exe
+Unblock-File .\AEV.exe
+
+# Or the script, run straight from PowerShell
+Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/AEV.ps1 -OutFile AEV.ps1
+powershell -ExecutionPolicy Bypass -File .\AEV.ps1
+
+# Check a download against the published checksums
+(Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/SHA256SUMS.txt).Content
+(Get-FileHash .\AEV.exe -Algorithm SHA256).Hash
+```
+
+### Why does Windows warn me?
+
+New apps without a code-signing reputation can show **"Windows protected your PC"** (Microsoft Defender SmartScreen). Select **More info > Run anyway**, or run `AEV.ps1` directly from PowerShell instead.
+
+Free code signing for AEV's Windows releases is being set up through [SignPath.io](https://signpath.io), with a certificate from [SignPath Foundation](https://signpath.org). Once that's in place, `AEV.exe` will be signed and the warning will go away. See the [code signing policy](docs/CODE_SIGNING.md).
 
 ## Quick start
 
@@ -185,9 +242,17 @@ This produces `dist\AEV.exe` with the AEV icon, using [ps2exe](https://github.co
 
 Ideas and votes welcome in [Issues](https://github.com/cloudwithusamah/AEV/issues).
 
+## How AEV is built
+
+AEV was built with help from AI coding tools. Every health check is reviewed and tested against real tenants, the app only uses read-only permissions, and the full source is here so you can check exactly what it does before you run it.
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). For security issues, please follow [SECURITY.md](SECURITY.md).
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) (application in progress). Details: [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
 
 ## Terms of use
 

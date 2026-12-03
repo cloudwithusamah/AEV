@@ -11,12 +11,15 @@ AEV is a desktop tool. It has **no server, no telemetry and no analytics**. The 
 | Microsoft sign-in (`login.microsoftonline.com`) | Signing in | Handled by Microsoft's own sign-in libraries |
 | GitHub (`api.github.com`) | Optional update check | A request for the latest release version. No tenant data. |
 | PowerShell Gallery | Only if you agree to install a missing module | Standard module download |
+| GitHub (`raw.githubusercontent.com`, `github.com`) | Only if you choose *Update now* | Downloads the installer and the new release. No tenant data. |
+| Your alert webhooks (Teams, Slack or other) | Only if you add a webhook link under Alert channels | A short alert: tenant name and the rule that tripped, for example "New Global Administrator: Jane Doe" |
+| Your ticket system | Only when you click *Ticket* and have set a ticket link | Opens in your browser with the finding's title and text in the link |
 
 ## What AEV stores on your computer
 
 | Location | Contents |
 |---|---|
-| `%APPDATA%\AEV\settings.json` | Your settings, saved views, saved tenants and when you accepted the terms |
+| `%APPDATA%\AEV\settings.json` | Your settings, saved views, saved tenants, action tracker, accepted risks, webhook links and when you accepted the terms |
 | `%LOCALAPPDATA%\AEV\history` | Daily snapshots of headline numbers, used for trends and Compare |
 | `%LOCALAPPDATA%\AEV\aev.log` | Error log. It does not contain tokens. |
 | Microsoft's token caches | Managed by the Microsoft Graph and Az PowerShell modules |

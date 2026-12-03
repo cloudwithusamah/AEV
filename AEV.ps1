@@ -67,6 +67,15 @@
 .PARAMETER MailFrom
     Mailbox to send from. Required for app-only sign-in; optional for interactive sign-in.
 
+.PARAMETER SelfTest
+    With -Demo: builds every page, dashboard and dialog against the demo tenant, then exits with 0 if all
+    of it worked and 1 if anything failed. Used by the project's automated checks.
+.PARAMETER ManagedIdentity
+    For -Report in Azure (Automation runbook, Function or VM): sign in with the resource's managed identity
+    instead of a user or certificate. Experimental.
+.PARAMETER Only
+    For -Report. 'Credentials' writes only the expiring secrets and certificates report (app registrations,
+    SAML signing certificates and Azure Key Vault). Default is 'All'.
 .PARAMETER AcceptTerms
     Accepts the AEV Terms of Use (TERMS.md) without showing the dialog. Use it for scheduled -Report runs
     and managed deployments where the person deploying AEV has read and accepted the terms on behalf of users.
@@ -96,7 +105,10 @@ param(
     [string[]]$MailTo,
     [string]$MailFrom,
     [switch]$Demo,
-    [switch]$AcceptTerms
+    [switch]$AcceptTerms,
+    [switch]$ManagedIdentity,
+    [switch]$SelfTest,
+    [ValidateSet('All', 'Credentials')][string]$Only = 'All'
 )
 
 # Packaged .exe without a console (ps2exe -noConsole) turns console output into message boxes, which would
@@ -115,9 +127,31 @@ foreach ($fx in $Format) { if ($fx -notin 'Html', 'Pdf', 'Xlsx', 'Csv', 'Json', 
 if ($MailTo) { $MailTo = @($MailTo | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
 
+# Microsoft Store edition: AEV runs from a package under WindowsApps. Updates come from the Store,
+# and the PowerShell modules it needs ship inside the package, so nothing is downloaded or installed
+# at run time. A Modules folder beside AEV is used whenever it exists (the Store package has one).
+$script:AppDir = [IO.Path]::GetDirectoryName($SelfPath)
+$script:IsStore = ($SelfPath -like '*\WindowsApps\*')
+$script:BundledModules = Join-Path $script:AppDir 'Modules'
+if (Test-Path $script:BundledModules) { $env:PSModulePath = "$($script:BundledModules);$env:PSModulePath" } else { $script:BundledModules = $null }
+function Get-AevRealPath {
+    # A packaged app's writes under AppData are redirected into the package's own folder. Programs
+    # outside the package (Notepad, Explorer) need the real location to see the same file.
+    param([string]$Path)
+    if (-not $script:IsStore -or -not $Path) { return $Path }
+    try {
+        $full = Split-Path $script:AppDir -Leaf; $parts = $full -split '_'
+        if ($parts.Count -ge 5 -and $Path.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) {
+            $real = Join-Path (Join-Path $env:LOCALAPPDATA "Packages\$($parts[0])_$($parts[-1])\LocalCache\Roaming") $Path.Substring($env:APPDATA.Length).TrimStart('\')
+            if (Test-Path $real) { return $real }
+        }
+    } catch { }
+    $Path
+}
+
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.3.0'
+$AppVersion  = '1.4.2'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -128,10 +162,28 @@ if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
     return
 }
 
+# Windows' default execution policy (Restricted) blocks every script file, including the .psm1 files inside
+# Microsoft's own Graph and Az modules, and AEV.exe runs inside PowerShell, so it applies here too. Allow
+# scripts for this process only: no admin rights needed, nothing changes on the machine, and child processes
+# (the Azure sign-in helper) inherit it. A policy enforced by Group Policy still wins; we explain that below.
+try {
+    if ("$(Get-ExecutionPolicy -Scope Process)" -notin 'Bypass', 'Unrestricted') {
+        $env:PSExecutionPolicyPreference = 'Bypass'
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+    }
+} catch { }
+function Get-AevPolicyBlockMessage {
+    param([string]$What)
+    $gp = $null
+    try { $gp = Get-ExecutionPolicy -List | Where-Object { $_.Scope -in 'MachinePolicy', 'UserPolicy' -and "$($_.ExecutionPolicy)" -notin 'Undefined', '' } | Select-Object -First 1 } catch { }
+    $why = if ($gp) { "Your organisation enforces the PowerShell execution policy '$($gp.ExecutionPolicy)' through Group Policy ($($gp.Scope)), which blocks $What." } else { "The PowerShell execution policy on this PC blocks $What." }
+    "$why`n`nAsk your IT team to allow signed scripts (RemoteSigned or AllSigned), or run this once in PowerShell and then start AEV again:`n`nSet-ExecutionPolicy -Scope CurrentUser RemoteSigned"
+}
+
 if (-not $Report -and [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -and $PSCommandPath) {
     # WPF needs a single-threaded apartment - relaunch this script in one.
     $exe = (Get-Process -Id $PID).Path
-    $argList = @('-NoProfile', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
     foreach ($k in $PSBoundParameters.Keys) {
         $v = $PSBoundParameters[$k]
         if ($v -is [System.Management.Automation.SwitchParameter]) { if ($v.IsPresent) { $argList += "-$k" }; continue }
@@ -170,7 +222,18 @@ elseif (-not (Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)) {
         return
     }
 }
-if (-not $script:GraphModuleMissing) { Import-Module Microsoft.Graph.Authentication -ErrorAction Stop }
+if (-not $script:GraphModuleMissing) {
+    try { Import-Module Microsoft.Graph.Authentication -ErrorAction Stop }
+    catch {
+        $m = $_.Exception.Message
+        if ($m -match 'running scripts is disabled|execution polic|not digitally signed') {
+            if ($Report) { Write-Error (Get-AevPolicyBlockMessage 'the Microsoft Graph module'); exit 2 }
+            [Windows.MessageBox]::Show((Get-AevPolicyBlockMessage 'the Microsoft Graph module') + "`n`nDetails: $m", "$AppName - $AppFullName", 'OK', 'Warning') | Out-Null
+            return
+        }
+        throw
+    }
+}
 
 # Native helpers: rounded window corners (Windows 11) and our own taskbar identity/icon.
 if (-not ('AevNative2' -as [type])) {
@@ -258,6 +321,16 @@ $script:Settings = [ordered]@{
     SavedViews           = @{}
     Tenants              = @()
     AzureAutoConnect     = $false
+    Risk                 = @{}
+    Actions              = @{}
+    CustomBoards         = @()
+    Webhooks             = @{ Teams = ''; Slack = ''; Generic = '' }
+    Brand                = @{ Company = ''; Colour = ''; LogoPath = '' }
+    TicketUrl            = ''
+    AutoRefreshMin       = 0
+    TvBoards             = @()
+    TvDark               = $false
+    DashRange            = 0
     TermsAccepted        = ''
     TermsAcceptedAt      = ''
     TermsAcceptedBy      = ''
@@ -300,8 +373,8 @@ function Save-AevSettings {
 # Terms of use. Must be accepted once per user, and again whenever $TermsVersion changes.
 # The same text is published as TERMS.md in the repository.
 # ---------------------------------------------------------------------------------------------
-$TermsVersion = '1.0'
-$TermsDate    = '28 November 2026'
+$TermsVersion = '1.1'
+$TermsDate    = '3 December 2026'
 $TermsText    = @'
 ## 1. About AEV
 AEV (Azure Estate Viewer) is free, open-source software released under the MIT License. It is an azureblog.co.uk project, created and maintained by Usamah Ali ("we"). It gives you a read-only view of a Microsoft 365, Entra ID, Intune and Azure environment, health checks, dashboards and reports. These terms explain how you may use it and what you are responsible for. They sit alongside the MIT License, which still applies to the source code.
@@ -317,7 +390,7 @@ AEV (Azure Estate Viewer) is free, open-source software released under the MIT L
 
 ## 4. Your data and privacy
 - AEV runs on your own computer. Data goes between your computer and Microsoft (Microsoft Graph and Azure Resource Manager) using your own sign-in.
-- AEV has no telemetry, no analytics and no AEV server. The only other connection is an optional update check to api.github.com, which sends no tenant data.
+- AEV has no telemetry, no analytics and no AEV server. The only other connections are to GitHub (an optional update check, and downloading an update if you ask for one, neither of which sends tenant data) and to any alert webhook or ticket system link that you choose to set up yourself.
 - Your settings are stored in %APPDATA%\AEV, and snapshots and logs in %LOCALAPPDATA%\AEV, on your computer only. You can delete them at any time.
 - Reports, exports, screenshots and scheduled emails can contain personal data (such as names, email addresses and sign-in locations) and security-sensitive information about weaknesses in your environment. Store and share them securely and in line with your data protection obligations, such as UK GDPR. For any data you collect with AEV, you or your organisation is the data controller.
 
@@ -340,6 +413,62 @@ If these terms change, AEV will ask you to read and accept the new version befor
 ## 9. Accepting these terms
 By selecting "Agree and continue" you confirm that you have read and accept these terms, and that you are authorised to review the environments you connect AEV to. If you do not agree, select "Decline" and do not use AEV.
 '@
+
+# Microsoft.Graph.Authentication 2.34.0 and later always sign in through the Windows broker (WAM) when the
+# default Microsoft Graph Command Line Tools app is used; Set-MgGraphOption -DisableLoginByWAM is ignored for it.
+# WAM parents its sign-in window to the process's console window. AEV.exe is built without a console, so
+# Connect-MgGraph fails with "A window handle must be configured". Give the process a hidden console window
+# owned by AEV's main window (the same arrangement Windows Terminal and VS Code use), so WAM opens over AEV.
+function Initialize-AevSignInWindow {
+    try {
+        if (-not ('AevConsoleHost' -as [type])) {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AevConsoleHost {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] public static extern bool AllocConsole();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")] static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int value);
+    public static void SetOwner(IntPtr hWnd, IntPtr owner) {
+        if (IntPtr.Size == 8) { SetWindowLongPtr64(hWnd, -8, owner); } else { SetWindowLong32(hWnd, -8, owner.ToInt32()); }
+    }
+}
+'@
+        }
+        $console = [AevConsoleHost]::GetConsoleWindow()
+        $created = $false
+        if ($console -eq [IntPtr]::Zero) {
+            [void][AevConsoleHost]::AllocConsole()
+            $console = [AevConsoleHost]::GetConsoleWindow()
+            if ($console -ne [IntPtr]::Zero) { [void][AevConsoleHost]::ShowWindow($console, 0); $created = $true }
+        }
+        if ($created) {
+            $owner = [IntPtr]::Zero
+            try { if ($Window) { $owner = [Windows.Interop.WindowInteropHelper]::new($Window).Handle } } catch { }
+            if ($owner -ne [IntPtr]::Zero) { [AevConsoleHost]::SetOwner($console, $owner) }
+        }
+    }
+    catch { try { Write-AevLog "Could not prepare the sign-in window: $($_.Exception.Message)" } catch { } }
+}
+
+function Use-AevBrowserSignIn {
+    param([scriptblock]$Connect)
+    Initialize-AevSignInWindow
+    try { & $Connect }
+    catch {
+        $m = $_.Exception.Message
+        try { Write-AevLog "Graph sign-in failed: $m" } catch { }
+        if ($m -match 'window handle') {
+            throw "Microsoft sign-in couldn't open its window. As a workaround, run AEV.ps1 from a PowerShell window, then report this on GitHub with your Microsoft.Graph.Authentication version (Get-Module Microsoft.Graph.Authentication -ListAvailable).`n`nDetails: $m"
+        }
+        if ($m -match 'AADSTS65001|consent|admin approval|AADSTS90094') {
+            throw "Your organisation needs an administrator to approve AEV's read-only permissions before you can sign in. Ask a Global Administrator or Privileged Role Administrator to sign in to AEV once and approve the consent prompt for the organisation, or create your own app registration (see docs/PERMISSIONS.md).`n`nDetails: $m"
+        }
+        throw
+    }
+}
 
 function Test-TermsAccepted { "$($script:Settings.TermsAccepted)" -eq $TermsVersion }
 
@@ -1524,8 +1653,18 @@ $CollectorScript = {
             , (Invoke-Graph "v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since&`$select=createdDateTime,userPrincipalName,userDisplayName,appDisplayName,clientAppUsed,location,status,isInteractive,conditionalAccessStatus&`$top=999" -All -Max 10000)
         }
         Step 'Guest invitations' {
-            $since = [datetime]::UtcNow.AddDays(-90).ToString('yyyy-MM-ddTHH:mm:ssZ')
-            , (Invoke-Graph "v1.0/auditLogs/directoryAudits?`$filter=activityDisplayName eq 'Invite external user' and activityDateTime ge $since&`$top=999" -All -Max 2000)
+            # Entra keeps directory audit logs for 30 days (7 on the free tier) and Graph rejects an older
+            # start date outright, so ask for 30 and fall back to the earliest date the error names.
+            $q = "v1.0/auditLogs/directoryAudits?`$filter=activityDisplayName eq 'Invite external user' and activityDateTime ge {0}&`$top=999"
+            $since = [datetime]::UtcNow.AddDays(-30).AddMinutes(10)
+            try { , (Invoke-Graph ($q -f $since.ToString('yyyy-MM-ddTHH:mm:ssZ')) -All -Max 2000) }
+            catch {
+                $msg = "$($_.Exception.Message) $($_.Exception.InnerException.Message)"
+                if ($msg -notmatch 'Minimum allowed time') { throw }
+                $min = [datetime]::UtcNow.AddDays(-7).AddMinutes(10)
+                if ($msg -match 'is (\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2} [AP]M)') { try { $min = [datetime]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture).AddMinutes(10) } catch { } }
+                , (Invoke-Graph ($q -f $min.ToString('yyyy-MM-ddTHH:mm:ssZ')) -All -Max 2000)
+            }
         }
         Step 'PIM activations' {
             $since = [datetime]::UtcNow.AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -1535,12 +1674,23 @@ $CollectorScript = {
         Step 'Admin consent policy' { Invoke-Graph 'v1.0/policies/adminConsentRequestPolicy' }
         Step 'Consent requests' { , (Invoke-Graph "v1.0/identityGovernance/appConsent/appConsentRequests?`$filter=userConsentRequests/any(u:u/status eq 'InProgress')" -All) }
         Step 'BitLocker keys' { , (Invoke-Graph 'v1.0/informationProtection/bitlocker/recoveryKeys?$select=id,deviceId,createdDateTime,volumeType' -All -Max 20000) }
-        Step 'Copilot usage' { , (Invoke-Graph "beta/reports/getMicrosoft365CopilotUsageUserDetail(period='D30')?`$format=application/json" -All) }
+        Step 'Copilot usage' {
+            # The report moved to "v2", which takes a 28-day period and rejects 30. Tenants still on the
+            # old version want 30, so try 28 first and fall back.
+            try { , (Invoke-Graph "beta/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')?`$format=application/json" -All) }
+            catch {
+                if ("$($_.Exception.Message) $($_.Exception.InnerException.Message)" -notmatch 'HTTP 400') { throw }
+                , (Invoke-Graph "beta/reports/getMicrosoft365CopilotUsageUserDetail(period='D30')?`$format=application/json" -All)
+            }
+        }
         Step 'Teams Rooms' { , (Invoke-Graph 'beta/teamwork/devices' -All) }
         Step 'Sensitivity labels' { , (Invoke-Graph 'beta/security/informationProtection/sensitivityLabels' -All) }
         Step 'Feature update profiles' { , (Invoke-Graph 'beta/deviceManagement/windowsFeatureUpdateProfiles' -All) }
         Step 'Mail forwarding' {
             # Inbox rules that forward or redirect mail. Read per mailbox, so capped for large tenants.
+            # With an interactive sign-in Graph only allows the signed-in user's own mailbox (every other
+            # mailbox is HTTP 403, even for a Global Administrator), so the check needs app-only sign-in.
+            if ($cfg.Delegated) { throw 'Needs app-only sign-in. With an interactive sign-in Microsoft Graph only lets AEV read your own inbox rules, so external forwarding is checked in scheduled reports that sign in with a certificate (see docs/PERMISSIONS.md).' }
             $out = New-Object System.Collections.Generic.List[object]
             $allUsers = Invoke-Graph "v1.0/users?`$filter=accountEnabled eq true and userType eq 'Member'&`$select=id,userPrincipalName,displayName,assignedLicenses&`$top=999" -All
             $us = @($allUsers | Where-Object { @($_.assignedLicenses).Count })
@@ -2930,7 +3080,11 @@ $CollectorScript = {
         $findingRows = @($findings | Sort-Object _Order, Area)
 
         $gapRows = New-Object System.Collections.Generic.List[object]
-        foreach ($k in ($CollErrors.Keys | Sort-Object)) { if ($k -ne 'Licence names') { $gapRows.Add([pscustomobject]@{ Area = $k; Problem = $CollErrors[$k] }) } }
+        foreach ($k in ($CollErrors.Keys | Sort-Object)) {
+            if ($k -eq 'Licence names') { continue }
+            if ("$($CollErrors[$k])" -like 'Needs app-only sign-in*') { [void]$sync.Notes.Add("$($k): $($CollErrors[$k])"); continue }   # not a failure: the check cannot run in this sign-in mode
+            $gapRows.Add([pscustomobject]@{ Area = $k; Problem = $CollErrors[$k] })
+        }
         foreach ($n in $sync.Notes) { $gapRows.Add([pscustomobject]@{ Area = 'Note'; Problem = $n }) }
 
         # ---- tiles -------------------------------------------------------------------------------
@@ -2983,7 +3137,7 @@ $CollectorScript = {
 
         # ---- health score and chart data -------------------------------------------------------------
         $lowCount = @($findingRows | Where-Object { $_.Severity -eq 'Low' }).Count
-        $healthScore = [math]::Max(0, 100 - (10 * $high) - (3 * $med) - $lowCount)
+        $healthScore = [int][math]::Round(100 / (1 + (((10 * $high) + (3 * $med) + $lowCount) / 100)))   # same curve as Get-AevHealthScore; this block runs in its own runspace
         $chartSecureScore = @(foreach ($sc in ($scores | Sort-Object { ConvertTo-DateSafe $_.createdDateTime })) {
                 $dt = ConvertTo-DateSafe $sc.createdDateTime
                 if ($dt -and $sc.maxScore) { [pscustomobject]@{ Label = $dt.ToString('d MMM'); Value = (Get-Pct $sc.currentScore $sc.maxScore) } }
@@ -3138,6 +3292,7 @@ $CollectorScript = {
                     }
                     $label = if ($sk -eq 'Findings') { if ($pair.Verb -eq 'added') { 'New issue' } else { 'Issue resolved' } } else { "$($info[1]) $($pair.Verb)" }
                     foreach ($it in ($items | Select-Object -First 12)) {
+                        if ($sk -eq 'Findings') { $real = @($findingRows | Where-Object { ($_.Finding -replace '\d+(\.\d+)?', 'N') -eq "$it" } | Select-Object -First 1); if ($real.Count) { $it = "$($real[0].Finding)" } }
                         $changeList.Add([pscustomobject]@{ Area = $info[0]; Change = $label; Detail = $it; From = ''; To = ''; Delta = ''; Impact = $impact; _Order = 1 })
                     }
                     if ($items.Count -gt 12) {
@@ -3329,8 +3484,8 @@ $CollectorScript = {
             New-Section 'PimActivations' 'PIM activation log (30 days)' $v11.PimActivations '' @('PIM activations')
         )
         Add-ToPage 'Users' -Sections @(
-            New-Section 'GuestInviters' 'Who invites guests (90 days)' $v11.GuestInviters '' @('Guest invitations')
-            New-Section 'GuestInvites' 'Guest invitations (90 days)' $v11.GuestInvites '' @('Guest invitations')
+            New-Section 'GuestInviters' 'Who invites guests (last 30 days)' $v11.GuestInviters '' @('Guest invitations')
+            New-Section 'GuestInvites' 'Guest invitations (last 30 days)' $v11.GuestInvites '' @('Guest invitations')
         )
         Add-ToPage 'Apps & SSO' -Sections @(
             New-Section 'ConsentSettings' 'App consent and user settings' $v11.ConsentSettings '' @('Authorization policy', 'Admin consent policy')
@@ -3702,7 +3857,8 @@ function Invoke-AevHeadless {
     if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
     $tid = Get-AevSetting 'TenantId'; $cid = Get-AevSetting 'ClientId'
     $connect = @{ NoWelcome = $true; ErrorAction = 'Stop' }
-    if ($CertificateThumbprint) {
+    if ($ManagedIdentity) { $connect['Identity'] = $true }
+    elseif ($CertificateThumbprint) {
         if (-not $tid -or -not $cid) { throw '-TenantId and -ClientId are required with -CertificateThumbprint (app-only sign-in).' }
         $connect['TenantId'] = $tid; $connect['ClientId'] = $cid; $connect['CertificateThumbprint'] = $CertificateThumbprint
     }
@@ -3714,7 +3870,7 @@ function Invoke-AevHeadless {
     if ($Demo) { Write-Host "AEV $AppVersion - building a report from the built-in demo tenant..."; $ctx = $null }
     else {
         Write-Host "AEV $AppVersion - signing in..."
-        Connect-MgGraph @connect
+        if ($CertificateThumbprint -or $ManagedIdentity) { Connect-MgGraph @connect } else { Use-AevBrowserSignIn { Connect-MgGraph @connect } }
         $ctx = Get-MgContext
     }
     $sync = [hashtable]::Synchronized(@{
@@ -3722,7 +3878,7 @@ function Invoke-AevHeadless {
             Errors = @{}; Notes = New-Object System.Collections.ArrayList; SignInAvailable = $false; OwnersAvailable = $false
         })
     $cfg = @{
-        Demo = [bool]$Demo
+        Demo = [bool]$Demo; Delegated = (-not $Demo -and "$($ctx.AuthType)" -eq 'Delegated')
         Token = $(if ($Demo) { $null } else { Get-GraphToken }); Account = $(if ($Demo) { 'alex.morgan@harbourline.example' } elseif ($ctx.Account) { $ctx.Account } else { "app:$($ctx.ClientId)" }); Version = $AppVersion
         InactiveDays = [int](Get-AevSetting 'InactiveDays'); StaleDeviceDays = [int](Get-AevSetting 'StaleDeviceDays'); CredDays = [int](Get-AevSetting 'CredentialExpiryDays')
         Prices = Get-AevPrices; Currency = "$($script:Settings.Currency)"; BreakGlass = "$($script:Settings.BreakGlass)"; SnapshotDir = $(if ($Demo) { $null } else { $HistoryDir }); PluginDir = $(if ($Demo) { $null } else { $PluginDir })
@@ -3735,7 +3891,7 @@ function Invoke-AevHeadless {
     foreach ($al in $script:HeadlessAlerts) { Write-Warning "ALERT: $al" }
     $base = Join-Path $outDir ('AEV-{0}-{1}' -f (Get-SafeFileName $m.TenantName), (Get-Date -Format 'yyyyMMdd-HHmm'))
     $written = New-Object System.Collections.Generic.List[string]
-    $html = ConvertTo-AevReportHtml $m
+    $html = Add-AevBranding $(if ($Only -eq 'Credentials') { ConvertTo-CredentialReportHtml $m } else { ConvertTo-AevReportHtml $m })
     foreach ($fmt in @($Format)) {
         switch ($fmt) {
             'Html' { [IO.File]::WriteAllText("$base.html", $html, ([Text.UTF8Encoding]::new($false))); $written.Add("$base.html") }
@@ -3743,7 +3899,7 @@ function Invoke-AevHeadless {
             'Xlsx' { Export-AevXlsx $m "$base.xlsx"; $written.Add("$base.xlsx") }
             'Json' { $m | ConvertTo-Json -Depth 8 | Set-Content -Path "$base.json" -Encoding UTF8; $written.Add("$base.json") }
             'Board' {
-                $bh = ConvertTo-AevBoardHtml $m
+                $bh = Add-AevBranding (ConvertTo-AevBoardHtml $m)
                 [IO.File]::WriteAllText("$base-board.html", $bh, ([Text.UTF8Encoding]::new($false)))
                 try { Export-AevPdf $bh "$base-board.pdf"; $written.Add("$base-board.pdf") } catch { Write-Warning $_.Exception.Message; $written.Add("$base-board.html") }
             }
@@ -3761,9 +3917,152 @@ function Invoke-AevHeadless {
         try { Send-AevReportMail $m $MailTo $MailFrom @($written | Where-Object { $_ -match '\.(html|pdf)$' }); Write-Host "Emailed the report to $($MailTo -join ', ')" }
         catch { Write-Warning "Could not send the email: $($_.Exception.Message)" }
     }
+    try {
+        $alerts = @(Get-AevNotifications $m $script:Settings.Notify)
+        if ($alerts.Count -and -not $Demo) { $sentTo = @(Send-AevWebhooks "AEV - $($m.TenantName)" $alerts); if ($sentTo.Count) { Write-Host "Posted $($alerts.Count) alert(s) to $($sentTo -join ', ')" } }
+    } catch { Write-Warning "Alert channels: $($_.Exception.Message)" }
     Write-Host ("Health score {0} ({1} high, {2} medium). Data gaps: {3}." -f $m.Health.Score, $m.Health.High, $m.Health.Medium, @($sync.Errors.Keys).Count)
     $written | ForEach-Object { Write-Host "  $_" }
     try { Disconnect-MgGraph | Out-Null } catch { }
+}
+
+
+# ---------------------------------------------------------------------------------------------
+# v1.4 shared (app and headless): settings shapes, row lookups, branding, webhooks, credentials report
+# ---------------------------------------------------------------------------------------------
+function Get-AevHealthScore {
+    # 100 with nothing to fix, falling on a curve so that a tenant with a long list still moves
+    # when something is fixed (the old straight-line score sat at 0 for any busy tenant).
+    param([int]$High, [int]$Medium, [int]$Low)
+    $penalty = (10 * $High) + (3 * $Medium) + $Low
+    [int][math]::Round(100 / (1 + ($penalty / 100)))
+}
+function ConvertTo-AevHash {
+    param($Value)
+    $h = @{}
+    if ($Value -is [System.Collections.IDictionary]) { foreach ($k in @($Value.Keys)) { $h["$k"] = $Value[$k] } }
+    elseif ($Value -and $Value -isnot [string] -and $Value -isnot [array]) { foreach ($p in $Value.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+    $h
+}
+foreach ($k in 'Risk', 'Actions', 'Webhooks', 'Brand') { $script:Settings[$k] = ConvertTo-AevHash $script:Settings[$k] }
+$script:Settings.CustomBoards = @($script:Settings.CustomBoards | Where-Object { $_ -and $_.Name })
+$script:Settings.TvBoards = @($script:Settings.TvBoards | Where-Object { $_ })
+
+function Get-AnyRows {
+    # Rows of a section by key, wherever in the model it lives.
+    param($Model, [string]$Key)
+    if (-not $Model) { return @() }
+    foreach ($pg in @($Model.Pages)) {
+        foreach ($sec in @($pg.Sections)) { if ($sec -and $sec.Key -eq $Key) { return @($sec.Rows) } }
+    }
+    @()
+}
+function Get-RowValue {
+    param($Row, [string]$Name)
+    if ($null -eq $Row) { return $null }
+    $p = $Row.PSObject.Properties[$Name]
+    if ($p) { $p.Value } else { $null }
+}
+
+function Add-AevBranding {
+    # White-label: put the organisation's name, colour and logo at the top of an exported report.
+    param([string]$Html)
+    try {
+        $b = $script:Settings.Brand
+        $company = "$($b.Company)".Trim(); $logo = "$($b.LogoPath)".Trim(); $colour = "$($b.Colour)".Trim()
+        if (-not $company -and -not $logo) { return $Html }
+        if ($colour -notmatch '^#[0-9a-fA-F]{6}$') { $colour = '#0F6CBD' }
+        $img = ''
+        if ($logo -and (Test-Path -LiteralPath $logo)) {
+            $ext = [IO.Path]::GetExtension($logo).TrimStart('.').ToLower()
+            $mime = switch ($ext) { 'svg' { 'image/svg+xml' } 'jpg' { 'image/jpeg' } 'jpeg' { 'image/jpeg' } default { 'image/png' } }
+            if ((Get-Item -LiteralPath $logo).Length -lt 600kb) {
+                $img = '<img alt="" style="height:34px;margin-right:14px" src="data:{0};base64,{1}">' -f $mime, [Convert]::ToBase64String([IO.File]::ReadAllBytes($logo))
+            }
+        }
+        $bar = '<div style="display:flex;align-items:center;padding:12px 28px;border-bottom:3px solid {0};font:600 15px Segoe UI,Arial,sans-serif;color:#1a1a1a;background:#fff">{1}<span>{2}</span><span style="margin-left:auto;font-weight:400;font-size:12px;color:#666">Prepared {3}</span></div>' -f $colour, $img, [System.Net.WebUtility]::HtmlEncode($company), (Get-Date -Format 'd MMMM yyyy')
+        $m = [regex]::Match($Html, '<body[^>]*>')
+        if ($m.Success) { return $Html.Insert($m.Index + $m.Length, $bar) }
+    } catch { }
+    $Html
+}
+
+function Send-AevWebhooks {
+    # Posts a short alert to the channels the user configured (Teams, Slack, or any JSON webhook).
+    # Only runs when the user has entered a URL. Returns the channel names that accepted the message.
+    param([string]$Title, [string[]]$Lines)
+    $sent = @()
+    $w = $script:Settings.Webhooks
+    if (-not $w) { return $sent }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $text = ($Lines | Where-Object { $_ }) -join "`n"
+    foreach ($kind in 'Teams', 'Slack', 'Generic') {
+        $url = "$($w.$kind)".Trim()
+        if ($url -notmatch '^https://') { continue }
+        try {
+            $payload = switch ($kind) {
+                'Teams' {
+                    @{ type = 'message'; attachments = @(@{ contentType = 'application/vnd.microsoft.card.adaptive'; content = @{
+                                    '$schema' = 'http://adaptivecards.io/schemas/adaptive-card.json'; type = 'AdaptiveCard'; version = '1.4'
+                                    body = @(@{ type = 'TextBlock'; text = $Title; weight = 'Bolder'; size = 'Medium'; wrap = $true }) + @($Lines | Where-Object { $_ } | ForEach-Object { @{ type = 'TextBlock'; text = "- $_"; wrap = $true } })
+                                } }) }
+                }
+                'Slack' { @{ text = "*$Title*`n$text" } }
+                default { @{ source = 'AEV'; title = $Title; lines = @($Lines | Where-Object { $_ }); text = $text; sent = (Get-Date).ToUniversalTime().ToString('o') } }
+            }
+            Invoke-RestMethod -Uri $url -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 10 -Compress))) -TimeoutSec 10 | Out-Null
+            $sent += $kind
+        }
+        catch { try { Write-AevLog "Webhook ($kind): $($_.Exception.Message)" } catch { } }
+    }
+    $sent
+}
+
+function Get-CredentialItems {
+    # Every secret and certificate that has expired recently or expires soon, from all three sources.
+    param($Model)
+    $items = New-Object System.Collections.Generic.List[object]
+    foreach ($r in (Get-AnyRows $Model 'AppCredentials')) {
+        if ("$($r.Status)" -in 'Expired', 'Expiring') {
+            $name = Get-RowValue $r 'App'; if (-not $name) { $name = Get-RowValue $r 'Application' }; if (-not $name) { $name = Get-RowValue $r 'Name' }
+            $items.Add([pscustomobject]@{ Source = 'App registration'; Name = "$name"; Detail = "$(Get-RowValue $r 'Type') $(Get-RowValue $r 'Credential')".Trim(); Expires = "$(Get-RowValue $r 'Expires')"; DaysLeft = (Get-RowValue $r 'DaysLeft'); Status = "$($r.Status)" })
+        }
+    }
+    foreach ($r in (Get-AnyRows $Model 'SamlCertificates')) {
+        if ("$($r.Status)" -in 'Expired', 'Expiring') {
+            $name = Get-RowValue $r 'App'; if (-not $name) { $name = Get-RowValue $r 'Application' }; if (-not $name) { $name = Get-RowValue $r 'Name' }
+            $items.Add([pscustomobject]@{ Source = 'SAML signing certificate'; Name = "$name"; Detail = 'Single sign-on stops for everyone when this lapses'; Expires = "$(Get-RowValue $r 'CertExpires')"; DaysLeft = (Get-RowValue $r 'DaysLeft'); Status = "$($r.Status)" })
+        }
+    }
+    foreach ($r in (Get-AnyRows $Model 'AzKeyVaultItems')) {
+        $d = Get-RowValue $r 'DaysLeft'
+        if ($null -ne $d -and "$d" -ne '') {
+            $items.Add([pscustomobject]@{ Source = 'Azure Key Vault'; Name = "$(Get-RowValue $r 'Name')"; Detail = "$(Get-RowValue $r 'Vault') $(Get-RowValue $r 'Type')".Trim(); Expires = "$(Get-RowValue $r 'Expires')"; DaysLeft = $d; Status = $(if ([double]$d -lt 0) { 'Expired' } else { 'Expiring' }) })
+        }
+    }
+    @($items | Sort-Object { $v = 0.0; if ([double]::TryParse("$($_.DaysLeft)", [ref]$v)) { $v } else { 99999 } })
+}
+function ConvertTo-CredentialReportHtml {
+    param($Model)
+    $items = @(Get-CredentialItems $Model)
+    $enc = { param($t) [System.Net.WebUtility]::HtmlEncode("$t") }
+    $rows = foreach ($i in $items) {
+        $col = if ($i.Status -eq 'Expired') { '#C42B1C' } else { '#C27C00' }
+        '<tr><td><span style="display:inline-block;padding:2px 9px;border-radius:10px;color:#fff;background:{0};font-size:12px">{1}</span></td><td>{2}</td><td><b>{3}</b><br><span style="color:#666">{4}</span></td><td>{5}</td><td style="text-align:right">{6}</td></tr>' -f $col, (& $enc $i.Status), (& $enc $i.Source), (& $enc $i.Name), (& $enc $i.Detail), (& $enc $i.Expires), (& $enc $i.DaysLeft)
+    }
+    $expired = @($items | Where-Object { $_.Status -eq 'Expired' }).Count
+    @"
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Expiring credentials - $(& $enc $Model.TenantName)</title>
+<style>body{font:14px 'Segoe UI',Arial,sans-serif;color:#1a1a1a;margin:0;background:#f5f5f5}.wrap{max-width:980px;margin:0 auto;padding:28px}h1{font-size:26px;margin:0 0 4px}
+.sub{color:#666;margin-bottom:18px}.kpis{display:flex;gap:12px;margin-bottom:18px}.k{background:#fff;border:1px solid #e3e3e3;border-radius:8px;padding:14px 18px;min-width:150px}.k b{display:block;font-size:28px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e3e3e3;border-radius:8px}th{text-align:left;font-size:12px;color:#666;padding:10px 12px;border-bottom:1px solid #e3e3e3}td{padding:10px 12px;border-bottom:1px solid #f0f0f0;vertical-align:top}
+.foot{color:#888;font-size:12px;margin-top:16px}</style></head><body><div class="wrap">
+<h1>Expiring credentials</h1><div class="sub">$(& $enc $Model.TenantName) &middot; collected $($Model.Collected.ToString('d MMMM yyyy HH:mm'))$(if ($Model.IsDemo) { ' &middot; demo data' })</div>
+<div class="kpis"><div class="k"><b>$($items.Count)</b>need attention</div><div class="k"><b style="color:#C42B1C">$expired</b>already expired</div><div class="k"><b style="color:#C27C00">$($items.Count - $expired)</b>expiring soon</div></div>
+$(if ($items.Count) { '<table><tr><th>Status</th><th>Source</th><th>Name</th><th>Expires</th><th style="text-align:right">Days left</th></tr>' + ($rows -join '') + '</table>' } else { '<div class="k">Nothing is expiring in the window you set. Good news.</div>' })
+<div class="foot">App registration secrets and certificates, SAML signing certificates and Azure Key Vault items. Generated by AEV (read-only). Treat this report as confidential.</div>
+</div></body></html>
+"@
 }
 
 
@@ -4999,7 +5298,7 @@ if ($Report) {
                       <TextBlock x:Name="AboutVersion" Foreground="{DynamicResource TextSecondary}" Margin="0,2,0,0"/>
                       <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Foreground="{DynamicResource TextSecondary}"
                                  Text="An open-source, all-in-one dashboard for your Microsoft cloud estate. Built with PowerShell and WPF, powered by Microsoft Graph."/>
-                      <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource TextSecondary}"><Run Text="An "/><Hyperlink x:Name="LinkAzureBlog" NavigateUri="https://azureblog.co.uk" Foreground="{DynamicResource Accent}">azureblog.co.uk</Hyperlink><Run Text=" project by Usamah Ali."/></TextBlock>
+                      <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource TextSecondary}"><Run Text="An "/><Hyperlink x:Name="LinkAzureBlog" NavigateUri="https://azureblog.co.uk/aev/" Foreground="{DynamicResource Accent}">azureblog.co.uk</Hyperlink><Run Text=" project by Usamah Ali."/></TextBlock>
                       <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <Button x:Name="BtnGitHub" Style="{StaticResource StandardButton}">
                           <StackPanel Orientation="Horizontal">
@@ -5318,6 +5617,7 @@ function New-ButtonWithIcon {
         $t = [Windows.Controls.TextBlock]::new()
         $t.Text = $Text; $t.Margin = (New-Thickness 8 0 0 0); $t.VerticalAlignment = 'Center'
         [void]$sp.Children.Add($t)
+        try { [Windows.Automation.AutomationProperties]::SetName($btn, $Text) } catch { }
     }
     $btn.Content = $sp
     $btn
@@ -5715,7 +6015,7 @@ function New-ColumnsGrid {
 # Navigation
 # ---------------------------------------------------------------------------------------------
 $PageIcons = [ordered]@{
-    'Overview' = 0xE80F; 'Dashboards' = 0xE8A9; 'Users' = 0xE716; 'Licences' = 0xE8C7; 'Security' = 0xEA18; 'Identity' = 0xE8D7
+    'Overview' = 0xE80F; 'Dashboards' = 0xE8A9; 'Actions' = 0xE8FD; 'Insights' = 0xE945; 'Portfolio' = 0xE8F1; 'Users' = 0xE716; 'Licences' = 0xE8C7; 'Security' = 0xEA18; 'Identity' = 0xE8D7
     'Devices' = 0xE770; 'Groups & Teams' = 0xE902; 'Apps & SSO' = 0xE71D; 'Collaboration' = 0xE8BD; 'Service Health' = 0xE95E
     'Usage & Storage' = 0xE9D2; 'Azure' = 0xE753; 'Servers' = 0xE950; 'Benchmarks' = 0xE9D5; 'Changes' = 0xE81C; 'Tenant' = 0xE774
 }
@@ -5734,6 +6034,7 @@ function New-NavItem {
     $item = [Windows.Controls.ListBoxItem]::new()
     $item.Tag = $Name
     $item.ToolTip = $Name
+    try { [Windows.Automation.AutomationProperties]::SetName($item, $Name) } catch { }
     $g = [Windows.Controls.Grid]::new()
     foreach ($w in 'Auto', '*', 'Auto') {
         $cd = [Windows.Controls.ColumnDefinition]::new()
@@ -6386,86 +6687,95 @@ function New-OverviewPage {
     $hour = (Get-Date).Hour
     $greet = if ($hour -lt 12) { 'Good morning' } elseif ($hour -lt 18) { 'Good afternoon' } else { 'Good evening' }
     $title = if ($m.FirstName) { "$greet, $($m.FirstName)" } else { $greet }
-    $meta = '{0}  {3}  {1}  {3}  refreshed {2}' -f $m.TenantName, $m.Domain, $m.Collected.ToString('ddd d MMM, HH:mm'), [char]0xB7
+    $meta = '{0}  {2}  refreshed {1}' -f $m.TenantName, $m.Collected.ToString('ddd d MMM, HH:mm'), [char]0xB7
     [void]$stack.Children.Add((New-PageHeader $title $meta -Customise))
 
     $findings = @($Page.Sections | Where-Object { $_.Key -eq 'HealthChecks' } | ForEach-Object { $_.Rows })
     $high = [int]$m.Health.High; $med = [int]$m.Health.Medium; $low = [int]$m.Health.Low
 
-    # ---- Row A: estate health hero + health score -------------------------------------------
-    $hero = New-Card (New-Thickness 24 20 24 20)
-    try { $hero.Background = [Windows.Media.LinearGradientBrush]::new($Window.Resources['AccentSoft'].Color, $Window.Resources['CardBg'].Color, [Windows.Point]::new(0, 0), [Windows.Point]::new(1, 1)) } catch { }
-    $hsp = [Windows.Controls.StackPanel]::new()
+    # ---- Row A: the answer first - how healthy, what to fix first --------------------------------
+    $score = [double]$m.Health.Score
+    $statusText = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Fair' } else { 'Needs attention' }
+    $statusKind = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Warn' } else { 'Bad' }
+    $todo = @($findings | Where-Object { $_.Severity -in 'High', 'Medium' })
+    $areas = @($todo | ForEach-Object { "$($_.Area)" } | Sort-Object -Unique).Count
+
+    $hero = New-Card (New-Thickness 24 22 24 20)
+    try { $hero.Background = [Windows.Media.LinearGradientBrush]::new($Window.Resources["$($statusKind)Soft"].Color, $Window.Resources['CardBg'].Color, [Windows.Point]::new(0, 0), [Windows.Point]::new(0.7, 1)) } catch { }
+    $hg = [Windows.Controls.Grid]::new()
+    foreach ($w in 'Auto', '*') { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = $(if ($w -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }); [void]$hg.ColumnDefinitions.Add($cd) }
+    foreach ($i in 0..2) { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = [Windows.GridLength]::Auto; [void]$hg.RowDefinitions.Add($rd) }
+    $gcol = [Windows.Controls.StackPanel]::new(); $gcol.Margin = (New-Thickness 0 0 22 0); $gcol.VerticalAlignment = 'Center'
+    $gauge = New-Gauge $score 136
+    $gauge.HorizontalAlignment = 'Center'
+    $gcol.ToolTip = 'Health score out of 100. High findings cost the most, then medium, then low. Every fix moves the score. Accepted risks do not count.'
+    [void]$gcol.Children.Add($gauge)
+    $pill = New-StatusPill $statusText $statusKind; $pill.HorizontalAlignment = 'Center'; $pill.Margin = (New-Thickness 0 2 0 0)
+    [void]$gcol.Children.Add($pill)
+    [void]$hg.Children.Add($gcol)
+    $hsp = [Windows.Controls.StackPanel]::new(); $hsp.VerticalAlignment = 'Center'
     [void]$hsp.Children.Add((New-Text 'Estate health' 12.5 'TextSecondary' 'SemiBold'))
     $headline = if ($high) { "$high high-priority issue$(if ($high -ne 1) { 's' }) need$(if ($high -eq 1) { 's' }) attention" } elseif ($med) { "No high-priority issues, $med to review" } else { 'Looking good - no significant issues found' }
-    $hl = New-Text $headline 24 'TextPrimary' 'SemiBold' -Wrap -Display
-    $hl.Margin = (New-Thickness 0 4 0 14)
+    $hl = New-Text $headline 23 'TextPrimary' 'SemiBold' -Wrap -Display
+    $hl.Margin = (New-Thickness 0 3 0 6)
     [void]$hsp.Children.Add($hl)
-    $counts = [Windows.Controls.WrapPanel]::new()
+    $summary = if ($todo.Count) { "$($todo.Count) thing$(if ($todo.Count -ne 1) { 's' }) to fix across $areas area$(if ($areas -ne 1) { 's' }). $(if ($high) { 'Start with the list on the right.' } else { 'None are urgent.' })" } else { 'Nothing needs fixing today. The trends below show how the estate is moving.' }
+    [void]$hsp.Children.Add((New-Text $summary 13.5 'TextSecondary' -Wrap))
+    [Windows.Controls.Grid]::SetColumn($hsp, 1); [void]$hg.Children.Add($hsp)
+    $counts = [Windows.Controls.WrapPanel]::new(); $counts.Margin = (New-Thickness 0 16 0 0)
     foreach ($sev in @(@{ N = 'High'; K = 'Bad'; C = $high }, @{ N = 'Medium'; K = 'Warn'; C = $med }, @{ N = 'Low'; K = 'Info'; C = $low })) {
         $box = [Windows.Controls.Border]::new()
-        $box.CornerRadius = [Windows.CornerRadius]::new(8); $box.Padding = (New-Thickness 16 8 18 8); $box.Margin = (New-Thickness 0 0 10 6)
+        $box.CornerRadius = [Windows.CornerRadius]::new(8); $box.Padding = (New-Thickness 14 6 16 6); $box.Margin = (New-Thickness 0 0 8 6)
+        $box.Cursor = 'Hand'; $box.ToolTip = "See every $($sev.N.ToLower()) finding"; $box.Add_MouseLeftButtonUp({ Select-Page 'Actions' })
         Set-Res $box ([Windows.Controls.Border]::BackgroundProperty) $(if ($sev.C) { "$($sev.K)Soft" } else { 'NeutralSoft' })
         $bsp = [Windows.Controls.StackPanel]::new()
         $bsp.Orientation = 'Horizontal'
-        $num = New-Text "$($sev.C)" 22 $(if ($sev.C) { $sev.K } else { 'TextTertiary' }) 'SemiBold' -Display
-        [void]$bsp.Children.Add($num)
-        $lbl = New-Text "$($sev.N)`npriority" 11.5 'TextSecondary'
-        $lbl.Margin = (New-Thickness 10 0 0 0); $lbl.VerticalAlignment = 'Center'
+        [void]$bsp.Children.Add((New-Text "$($sev.C)" 20 $(if ($sev.C) { $sev.K } else { 'TextTertiary' }) 'SemiBold' -Display))
+        $lbl = New-Text $sev.N 12.5 'TextSecondary' 'SemiBold'
+        $lbl.Margin = (New-Thickness 8 0 0 0); $lbl.VerticalAlignment = 'Center'
         [void]$bsp.Children.Add($lbl)
         $box.Child = $bsp
         [void]$counts.Children.Add($box)
     }
-    [void]$hsp.Children.Add($counts)
-    $qa = [Windows.Controls.StackPanel]::new(); $qa.Orientation = 'Horizontal'; $qa.Margin = (New-Thickness 0 12 0 0)
-    $bDash = New-ButtonWithIcon 0xE8A9 'Open dashboards' 'AccentButton'; $bDash.Add_Click({ Select-Page 'Dashboards' }); $bDash.ToolTip = 'One-screen dashboards (Ctrl+D)'
-    $bTv = New-ButtonWithIcon 0xE7F4 'TV mode' 'SubtleButton'; $bTv.Margin = (New-Thickness 8 0 0 0); $bTv.Add_Click({ Show-TvMode }); $bTv.ToolTip = 'Full-screen wallboard (F11)'
-    [void]$qa.Children.Add($bDash); [void]$qa.Children.Add($bTv)
-    [void]$hsp.Children.Add($qa)
-    $chips = @($m.Changes | Where-Object { $_.Impact -in 'Worse', 'Review', 'Better' } | Select-Object -First 4)
-    if ($chips.Count) {
-        $cl = New-Text "Since $(if ($m.PreviousSnapshot) { ([datetime]$m.PreviousSnapshot).ToString('ddd d MMM, HH:mm') } else { 'last refresh' })" 12 'TextTertiary'
-        $cl.Margin = (New-Thickness 0 10 0 6)
-        [void]$hsp.Children.Add($cl)
-        $chipWrap = [Windows.Controls.WrapPanel]::new()
-        foreach ($c in $chips) {
-            $vis = Get-ImpactVisual $c.Impact
-            $chip = [Windows.Controls.Border]::new()
-            $chip.CornerRadius = [Windows.CornerRadius]::new(14); $chip.Padding = (New-Thickness 10 4 12 4); $chip.Margin = (New-Thickness 0 0 8 6)
-            $chip.BorderThickness = (New-Thickness 1 1 1 1)
-            Set-Res $chip ([Windows.Controls.Border]::BorderBrushProperty) 'CardBorder'
-            $csp = [Windows.Controls.StackPanel]::new()
-            $csp.Orientation = 'Horizontal'
-            [void]$csp.Children.Add((New-Glyph $vis.Glyph 12 $vis.Key))
-            $ct = New-Text (Get-ChangeText $c) 12 'TextPrimary'
-            $ct.Margin = (New-Thickness 6 0 0 0); $ct.MaxWidth = 320; $ct.TextTrimming = 'CharacterEllipsis'
-            [void]$csp.Children.Add($ct)
-            $chip.Child = $csp
-            [void]$chipWrap.Children.Add($chip)
-        }
-        [void]$hsp.Children.Add($chipWrap)
+    [Windows.Controls.Grid]::SetRow($counts, 1); [Windows.Controls.Grid]::SetColumnSpan($counts, 2); [void]$hg.Children.Add($counts)
+    $qa = [Windows.Controls.WrapPanel]::new(); $qa.Margin = (New-Thickness 0 8 0 0)
+    if ($todo.Count) {
+        $bFix = New-ButtonWithIcon 0xE8FD 'Plan the fixes' 'AccentButton'; $bFix.Margin = (New-Thickness 0 0 8 4); $bFix.Add_Click({ Select-Page 'Actions' }); $bFix.ToolTip = 'Give each finding an owner and a due date'
+        [void]$qa.Children.Add($bFix)
     }
-    $hero.Child = $hsp
+    $bDash = New-ButtonWithIcon 0xE8A9 'Dashboards' $(if ($todo.Count) { 'StandardButton' } else { 'AccentButton' }); $bDash.Margin = (New-Thickness 0 0 8 4); $bDash.Add_Click({ Select-Page 'Dashboards' }); $bDash.ToolTip = 'One-screen dashboards (Ctrl+D)'
+    $bTv = New-ButtonWithIcon 0xE7F4 'TV mode' 'SubtleButton'; $bTv.Margin = (New-Thickness 0 0 0 4); $bTv.Add_Click({ Show-TvMode }); $bTv.ToolTip = 'Full-screen wallboard (F11)'
+    [void]$qa.Children.Add($bDash); [void]$qa.Children.Add($bTv)
+    [Windows.Controls.Grid]::SetRow($qa, 2); [Windows.Controls.Grid]::SetColumnSpan($qa, 2); [void]$hg.Children.Add($qa)
+    $hero.Child = $hg
 
-    $gaugeCard = New-Card (New-Thickness 20 16 20 16)
-    $gsp = [Windows.Controls.StackPanel]::new()
-    $gh = [Windows.Controls.DockPanel]::new()
-    $score = [double]$m.Health.Score
-    $statusText = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Fair' } else { 'Needs attention' }
-    $statusKind = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Warn' } else { 'Bad' }
-    $pill = New-StatusPill $statusText $statusKind
-    [Windows.Controls.DockPanel]::SetDock($pill, 'Right')
-    [void]$gh.Children.Add($pill)
-    [void]$gh.Children.Add((New-Text 'Health score' 15 'TextPrimary' 'SemiBold'))
-    [void]$gsp.Children.Add($gh)
-    $gauge = New-Gauge $score 160
-    $gauge.HorizontalAlignment = 'Center'; $gauge.Margin = (New-Thickness 0 12 0 4)
-    [void]$gsp.Children.Add($gauge)
-    $gx = New-Text 'Starts at 100: minus 10 per high, 3 per medium and 1 per low priority finding.' 11.5 'TextTertiary' -Wrap
-    $gx.TextAlignment = 'Center'
-    [void]$gsp.Children.Add($gx)
-    $gaugeCard.Child = $gsp
-    $rowA = New-ColumnsGrid @($hero, $gaugeCard) @(2.1, 1)
+    $ffList = [Windows.Controls.StackPanel]::new()
+    if ($todo.Count) {
+        foreach ($f in ($todo | Select-Object -First 4)) {
+            $dpr = [Windows.Controls.DockPanel]::new()
+            $dot = [Windows.Shapes.Ellipse]::new(); $dot.Width = 8; $dot.Height = 8; $dot.VerticalAlignment = 'Top'; $dot.Margin = (New-Thickness 0 6 10 0)
+            Set-Res $dot ([Windows.Shapes.Shape]::FillProperty) $(if ($f.Severity -eq 'High') { 'Bad' } else { 'Warn' })
+            [void]$dpr.Children.Add($dot)
+            $tsp = [Windows.Controls.StackPanel]::new()
+            $ft = New-Text $f.Finding 13 'TextPrimary' -Wrap; $ft.MaxHeight = 36; $ft.TextTrimming = 'CharacterEllipsis'; $ft.ToolTip = "$($f.Finding)"
+            [void]$tsp.Children.Add($ft)
+            [void]$tsp.Children.Add((New-Text "$($f.Severity)  $([char]0xB7)  $($f.Area)" 11.5 'TextTertiary'))
+            [void]$dpr.Children.Add($tsp)
+            [void]$ffList.Children.Add((New-ListRow $dpr $f { Show-Details $this.Tag 'Health check' }))
+        }
+    }
+    else {
+        $ok = [Windows.Controls.StackPanel]::new()
+        $ok.HorizontalAlignment = 'Center'; $ok.Margin = (New-Thickness 0 22 0 22)
+        $og = New-Glyph 0xE73E 24 'Good'; $og.HorizontalAlignment = 'Center'
+        [void]$ok.Children.Add($og)
+        $otx = New-Text 'Nothing urgent to fix' 13 'TextSecondary'
+        $otx.HorizontalAlignment = 'Center'; $otx.Margin = (New-Thickness 0 8 0 0)
+        [void]$ok.Children.Add($otx)
+        [void]$ffList.Children.Add($ok)
+    }
+    $ffCard = New-ChartCard 'Fix first' 'Click one for the fix' $ffList $(if ($todo.Count -gt 4) { "All $($todo.Count)" } else { 'Actions' }) 'Actions'
+    $rowA = New-ColumnsGrid @($hero, $ffCard) @(1.5, 1)
     $rowA.Margin = (New-Thickness 0 0 12 16)
     [void]$stack.Children.Add($rowA)
 
@@ -6473,11 +6783,31 @@ function New-OverviewPage {
     $pinned = Get-PinnedTiles
     $wrap = [Windows.Controls.WrapPanel]::new()
     $wrap.Margin = (New-Thickness 0 0 0 4)
+    # tiles share the full width, so there is never a ragged gap on the right
+    $wrap.Add_SizeChanged({
+            $w = $this.ActualWidth; if ($w -lt 120) { return }
+            $n = [math]::Max(1, [math]::Floor($w / 232)); $cw = [math]::Floor($w / $n) - 12
+            foreach ($ch in $this.Children) { if ([math]::Abs([double]$ch.Width - $cw) -gt 0.5) { $ch.Width = $cw } }
+        })
     foreach ($name in $pinned) {
         $t = @($Page.Tiles | Where-Object { $_ -and $_.Title -eq $name }) | Select-Object -First 1
         if ($t) { [void]$wrap.Children.Add((New-TileElement $t 'Overview')) }
     }
-    [void]$stack.Children.Add($wrap)
+    # first six tiles by default: a first screen, not a wall of numbers
+    $tileBox = [Windows.Controls.StackPanel]::new()
+    [void]$tileBox.Children.Add($wrap)
+    if ($wrap.Children.Count -gt 6) {
+        if (-not $script:OvAllTiles) { for ($ti = 6; $ti -lt $wrap.Children.Count; $ti++) { $wrap.Children[$ti].Visibility = 'Collapsed' } }
+        $more = New-ButtonWithIcon $(if ($script:OvAllTiles) { 0xE70E } else { 0xE70D }) $(if ($script:OvAllTiles) { 'Show fewer' } else { "Show all $($wrap.Children.Count) tiles" }) 'SubtleButton'
+        $more.HorizontalAlignment = 'Left'; $more.Margin = (New-Thickness 0 0 0 12); $more.Tag = $wrap
+        $more.Add_Click({
+                $script:OvAllTiles = -not $script:OvAllTiles
+                $wp = $this.Tag
+                for ($ti = 6; $ti -lt $wp.Children.Count; $ti++) { $wp.Children[$ti].Visibility = $(if ($script:OvAllTiles) { 'Visible' } else { 'Collapsed' }) }
+                try { $this.Content.Children[0].Text = [string][char]$(if ($script:OvAllTiles) { 0xE70E } else { 0xE70D }); $this.Content.Children[1].Text = $(if ($script:OvAllTiles) { 'Show fewer' } else { "Show all $($wp.Children.Count) tiles" }) } catch { }
+            })
+        [void]$tileBox.Children.Add($more)
+    }
 
     # ---- Row B: charts ------------------------------------------------------------------------
     $ssChart = New-LineChart $m.Charts.SecureScore 176 'Chart1' '%' $null $null 'Secure Score history is not available for this account.'
@@ -6515,39 +6845,46 @@ function New-OverviewPage {
     try { $rowB = New-ColumnsGrid @($ssCard, $devCard, $licCard) @(1.15, 1, 1) }
     catch { Write-AevLog "Overview charts: $($_.Exception.Message) $(Get-ErrorDetail $_)"; $rowB = New-InfoBar 'Warn' 'Charts could not be drawn' "$($_.Exception.Message) $(Get-ErrorDetail $_)" }
     $rowB.Margin = (New-Thickness 0 0 12 16)
-    [void]$stack.Children.Add($rowB)
 
-    # ---- Row C: priorities + recent changes ------------------------------------------------------
-    $prio = @($findings | Where-Object { $_.Severity -in 'High', 'Medium' } | Select-Object -First 6)
-    $prioList = [Windows.Controls.StackPanel]::new()
-    if ($prio.Count) {
-        foreach ($f in $prio) {
-            $dpr = [Windows.Controls.DockPanel]::new()
-            $sp = New-StatusPill $f.Severity $(if ($f.Severity -eq 'High') { 'Bad' } else { 'Warn' })
-            $sp.MinWidth = 64; $sp.VerticalAlignment = 'Top'
-            [void]$dpr.Children.Add($sp)
-            $ar = New-Text $f.Area 12 'TextTertiary'
-            [Windows.Controls.DockPanel]::SetDock($ar, 'Right'); $ar.Margin = (New-Thickness 10 2 0 0)
-            [void]$dpr.Children.Add($ar)
-            $ft = New-Text $f.Finding 13 'TextPrimary' -Wrap
-            $ft.Margin = (New-Thickness 12 1 0 0)
-            [void]$dpr.Children.Add($ft)
-            [void]$prioList.Children.Add((New-ListRow $dpr $f { Show-Details $this.Tag 'Health check' }))
-        }
+    # ---- Row C: worth knowing + recent changes ------------------------------------------------------
+    # the three or four facts a head of IT asks about straight after "are we OK?"
+    $wk = New-Object System.Collections.Generic.List[object]
+    try {
+        $save = 0; foreach ($r in @(Get-LicenceOptimiser)) { $save += [double]$r._Monthly }
+        if ($save -gt 0) { $wk.Add(@{ G = 0xE8C7; K = 'Good'; V = ('{0}{1:N0}' -f $m.Currency, $save); T = 'a month on licences nobody uses, spare seats included'; P = 'Insights' }) }
+    } catch { Write-AevLog "Overview savings: $($_.Exception.Message)" }
+    try {
+        $cred = @(Get-CredentialItems $m)
+        $exp = @($cred | Where-Object { "$($_.Status)" -eq 'Expired' }).Count
+        if ($cred.Count) { $wk.Add(@{ G = 0xE8D7; K = $(if ($exp) { 'Bad' } else { 'Warn' }); V = "$($cred.Count)"; T = "secret$(if ($cred.Count -ne 1) { 's' }) and certificate$(if ($cred.Count -ne 1) { 's' }) expired or expiring$(if ($exp) { " ($exp already expired)" })"; P = 'Insights' }) }
+    } catch { Write-AevLog "Overview credentials: $($_.Exception.Message)" }
+    try {
+        $ap = @(Get-AttackPaths).Count
+        if ($ap) { $wk.Add(@{ G = 0xE7BA; K = 'Bad'; V = "$ap"; T = "attack path$(if ($ap -ne 1) { 's' }) an intruder could follow"; P = 'Insights' }) }
+    } catch { Write-AevLog "Overview attack paths: $($_.Exception.Message)" }
+    try {
+        $un = @($todo | Where-Object { -not "$((Get-ActionEntry $_).Owner)" }).Count
+        if ($todo.Count) { $wk.Add(@{ G = 0xE77B; K = $(if ($un) { 'Warn' } else { 'Good' }); V = "$un"; T = "of $($todo.Count) findings have no owner yet"; P = 'Actions' }) }
+    } catch { Write-AevLog "Overview owners: $($_.Exception.Message)" }
+    $wkList = [Windows.Controls.StackPanel]::new()
+    foreach ($x in $wk) {
+        $dpr = [Windows.Controls.DockPanel]::new()
+        $ib = [Windows.Controls.Border]::new(); $ib.Width = 34; $ib.Height = 34; $ib.CornerRadius = [Windows.CornerRadius]::new(8); $ib.Margin = (New-Thickness 0 0 12 0); $ib.VerticalAlignment = 'Center'
+        Set-Res $ib ([Windows.Controls.Border]::BackgroundProperty) "$($x.K)Soft"
+        $ig = New-Glyph $x.G 16 $x.K; $ig.HorizontalAlignment = 'Center'; $ig.VerticalAlignment = 'Center'; $ib.Child = $ig
+        [void]$dpr.Children.Add($ib)
+        $chev = New-Glyph 0xE76C 11 'TextTertiary'; $chev.VerticalAlignment = 'Center'; $chev.Margin = (New-Thickness 8 0 0 0)
+        [Windows.Controls.DockPanel]::SetDock($chev, 'Right'); [void]$dpr.Children.Add($chev)
+        $tsp = [Windows.Controls.StackPanel]::new(); $tsp.VerticalAlignment = 'Center'
+        [void]$tsp.Children.Add((New-Text $x.V 18 'TextPrimary' 'SemiBold' -Display))
+        [void]$tsp.Children.Add((New-Text $x.T 12.5 'TextSecondary' -Wrap))
+        [void]$dpr.Children.Add($tsp)
+        [void]$wkList.Children.Add((New-ListRow $dpr $x.P { Select-Page ([string]$this.Tag) }))
     }
-    else {
-        $ok = [Windows.Controls.StackPanel]::new()
-        $ok.HorizontalAlignment = 'Center'; $ok.Margin = (New-Thickness 0 16 0 16)
-        $og = New-Glyph 0xE73E 22 'Good'; $og.HorizontalAlignment = 'Center'
-        [void]$ok.Children.Add($og)
-        $otx = New-Text 'No high or medium priority issues' 13 'TextSecondary'
-        $otx.HorizontalAlignment = 'Center'; $otx.Margin = (New-Thickness 0 8 0 0)
-        [void]$ok.Children.Add($otx)
-        [void]$prioList.Children.Add($ok)
-    }
-    $prioCard = New-ChartCard 'Top priorities' 'Click an item for why it matters and how to fix it' $prioList
+    if (-not $wk.Count) { $e0 = New-Text 'Nothing to flag. Savings, expiring credentials and attack paths show here when AEV finds any.' 13 'TextSecondary' -Wrap; $e0.Margin = (New-Thickness 0 12 0 12); [void]$wkList.Children.Add($e0) }
+    $prioCard = New-ChartCard 'Worth knowing' 'Money, expiry dates and exposure' $wkList 'Insights' 'Insights'
 
-    $chg = @($m.Changes | Select-Object -First 7)
+    $chg = @($m.Changes | Select-Object -First 5)
     $chgList = [Windows.Controls.StackPanel]::new()
     if ($chg.Count) {
         foreach ($c in $chg) {
@@ -6576,6 +6913,8 @@ function New-OverviewPage {
     $rowC = New-ColumnsGrid @($prioCard, $chgCard) @(1, 1)
     $rowC.Margin = (New-Thickness 0 0 12 16)
     [void]$stack.Children.Add($rowC)
+    [void]$stack.Children.Add($tileBox)
+    [void]$stack.Children.Add($rowB)
 
     # ---- data gaps banner + sections -----------------------------------------------------------------
     $gaps = @($Page.Sections | Where-Object { $_.Key -eq 'DataGaps' } | ForEach-Object { $_.Rows })
@@ -6830,6 +7169,7 @@ function Show-Model {
     $script:PageTiles = @{}
     $script:SearchIndex = $null
     Merge-AzureIntoModel
+    try { Update-RiskAcceptance $Model } catch { Write-AevLog "Risk register: $($_.Exception.Message)" }
     Initialize-ViewDefs
     foreach ($p in $Model.Pages) {
         try { $script:Pages[$p.Name] = New-PageElement $p }
@@ -6846,6 +7186,7 @@ function Show-Model {
     }
     try { $script:Pages['Dashboards'] = New-DashboardsPage }
     catch { Write-AevLog "Dashboards failed: $($_.Exception.Message)`r`n$(Get-ErrorDetail $_)" }
+    try { Invoke-AfterModel } catch { Write-AevLog "v1.4 pages: $($_.Exception.Message)" }
     foreach ($k in $PageIcons.Keys) { $script:NavItems[$k].IsEnabled = $script:Pages.ContainsKey($k) }
 
     # Badges: high + medium findings per area
@@ -6950,6 +7291,7 @@ function Hide-GlobalSearch { $Ui.SearchLayer.Visibility = 'Collapsed' }
 function Update-GlobalSearch {
     $q = $Ui.SearchBox.Text.Trim().ToLowerInvariant()
     $Ui.SearchResults.Items.Clear()
+    try { Add-PaletteCommands $q } catch { }
     if ($q.Length -lt 2 -or -not $script:SearchIndex) { return }
     $tokens = @($q -split '\s+' | Where-Object { $_ })
     $hits = New-Object System.Collections.Generic.List[object]
@@ -6982,12 +7324,13 @@ function Update-GlobalSearch {
         [void]$Ui.SearchResults.Items.Add($item)
     }
     if ($Ui.SearchResults.Items.Count) { $Ui.SearchResults.SelectedIndex = 0 }
-    $Ui.SearchHint.Text = $(if ($hits.Count -ge 400) { 'Showing the best 50 of 400+ matches. Keep typing to narrow it down.' } elseif ($ranked.Count) { "$($hits.Count) match$(if ($hits.Count -ne 1) { 'es' }). Enter to open." } else { 'No matches.' })
+    $Ui.SearchHint.Text = $(if ($hits.Count -ge 400) { 'Showing the best 50 of 400+ matches. Keep typing to narrow it down.' } elseif ($ranked.Count) { "$($hits.Count) match$(if ($hits.Count -ne 1) { 'es' }). Enter to open." } elseif ($Ui.SearchResults.Items.Count) { 'Enter to run. Type > to see every command.' } else { 'No matches.' })
 }
 function Open-SearchResult {
     $sel = $Ui.SearchResults.SelectedItem
     if (-not $sel) { return }
     $h = $sel.Tag
+    if ($h.PSObject.Properties['Command']) { Hide-GlobalSearch; try { & $h.Command } catch { Show-Error $_ }; return }
     Hide-GlobalSearch
     Select-Page $h.Page
     if ($script:CurrentPage -ne $h.Page) { Show-Page $h.Page }
@@ -7157,10 +7500,10 @@ function Export-Report {
     $Window.Cursor = 'Wait'
     try {
         switch ($Kind) {
-            'Html' { [IO.File]::WriteAllText($dlg.FileName, (ConvertTo-AevReportHtml $m), ([Text.UTF8Encoding]::new($false))) }
-            'Pdf' { Show-Toast 'Creating PDF...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background'); Export-AevPdf (ConvertTo-AevReportHtml $m) $dlg.FileName }
+            'Html' { [IO.File]::WriteAllText($dlg.FileName, (Add-AevBranding (ConvertTo-AevReportHtml $m)), ([Text.UTF8Encoding]::new($false))) }
+            'Pdf' { Show-Toast 'Creating PDF...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background'); Export-AevPdf (Add-AevBranding (ConvertTo-AevReportHtml $m)) $dlg.FileName }
             'Xlsx' { Export-AevXlsx $m $dlg.FileName }
-            'Board' { Show-Toast 'Creating board summary...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background'); Export-AevPdf (ConvertTo-AevBoardHtml $m) $dlg.FileName }
+            'Board' { Show-Toast 'Creating board summary...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background'); Export-AevPdf (Add-AevBranding (ConvertTo-AevBoardHtml $m)) $dlg.FileName }
         }
         Show-Toast "Saved $([IO.Path]::GetFileName($dlg.FileName))" 'Good' 'Open' $dlg.FileName
     }
@@ -7257,6 +7600,7 @@ function Switch-Tenant {
 $script:UpdateSync = $null
 function Start-UpdateCheck {
     param([switch]$Manual)
+    if ($script:IsStore) { if ($Manual) { $Ui.UpdateText.Text = 'This is the Microsoft Store edition. Updates arrive through the Store automatically.' }; return }
     if ($RepoUrl -match '<|>') { if ($Manual) { $Ui.UpdateText.Text = 'Update checks are turned off in this build (no repository configured).' }; return }
     if ($RepoUrl -notmatch 'github\.com/([^/]+)/([^/]+?)/?$') { return }
     $api = "https://api.github.com/repos/$($Matches[1])/$($Matches[2])/releases/latest"
@@ -7289,7 +7633,7 @@ $script:UpdateTimer.Add_Tick({
         try { $latest = [version](($s.Tag -replace '^[vV]', '') -replace '[^\d\.].*$', ''); $mine = [version]$AppVersion } catch { }
         if ($latest -and $mine -and $latest -gt $mine) {
             $Ui.UpdateText.Text = "Version $latest is available."
-            Show-Toast "AEV $latest is available (you have $AppVersion)." 'Info' 'Download' $s.Url
+            Show-Toast "AEV $latest is available (you have $AppVersion)." 'Info' 'Update now' 'aev:update'
         }
         elseif ($s.Manual) { $Ui.UpdateText.Text = "You're on the latest version ($AppVersion)." }
     })
@@ -8029,7 +8373,7 @@ function Start-AzTokenProcess {
     $tenant = if ($script:Model) { ("$($script:Model.TenantId)" -replace '[^0-9a-fA-F-]', '') } else { '' }
     $code = $AzTokenScript.Replace('__INSTALL__', $(if ($Install) { '$true' } else { '$false' })).Replace('__INTERACTIVE__', $(if ($Interactive) { '$true' } else { '$false' })).Replace('__TENANT__', $tenant)
     $psi = [Diagnostics.ProcessStartInfo]::new((Get-AzChildHost))
-    $psi.Arguments = '-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -8272,6 +8616,7 @@ function Show-Error {
     $stack = if ($Err -is [System.Management.Automation.ErrorRecord]) { $Err.ScriptStackTrace } else { '' }
     Write-AevLog "$msg`r`n$detail`r`n$stack"
     $Ui.StatusText.Text = "Error: $msg"
+    if ($SelfTest) { $script:SelfTestFailures.Add("Show-Error: $msg :: $detail"); return }
     $text = $msg + $(if ($detail) { "`n`n$detail" } else { '' }) + "`n`nDetails were saved to %LOCALAPPDATA%\AEV\aev.log"
     [Windows.MessageBox]::Show($Window, $text, "$AppName - $AppFullName", 'OK', 'Error') | Out-Null
 }
@@ -8455,6 +8800,7 @@ function Invoke-NotifyRules {
     Show-Toast ("$($n.Count) alert(s): " + ($n -join '; ')) 'Warn'
     if ($script:Settings.Notify.Desktop) { Show-DesktopNotification "AEV - $($Model.TenantName)" ($n -join "`n") }
     Write-AevLog "Notifications: $($n -join ' | ')"
+    try { if (-not $Model.IsDemo) { [void](Send-AevWebhooks "AEV - $($Model.TenantName)" $n) } } catch { }
 }
 function Show-NotifyDialog {
     $r = $script:Settings.Notify
@@ -8554,10 +8900,12 @@ function Show-ScheduleDialog {
         if ($st.Cert.Text.Trim()) { $a.Add('-CertificateThumbprint'); $a.Add($st.Cert.Text.Trim()) }
         if ($st.Mail.Text.Trim()) { $a.Add('-MailTo'); $a.Add(($st.Mail.Text.Trim() -replace '\s', '')) }
         if ($st.From.Text.Trim()) { $a.Add('-MailFrom'); $a.Add($st.From.Text.Trim()) }
-        if ($SelfPath -like '*.exe') { $exe = $SelfPath; $argLine = $a -join ' ' }
+        $taskDir = [IO.Path]::GetDirectoryName($SelfPath)
+        if ($script:IsStore) { $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\aev.exe'; $argLine = $a -join ' '; $taskDir = $env:USERPROFILE }   # the alias survives Store updates; the package folder does not
+        elseif ($SelfPath -like '*.exe') { $exe = $SelfPath; $argLine = $a -join ' ' }
         else { $exe = (Get-Command powershell.exe).Source; $argLine = ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" ' -f $SelfPath) + ($a -join ' ') }
         try {
-            $action = New-ScheduledTaskAction -Execute $exe -Argument $argLine -WorkingDirectory ([IO.Path]::GetDirectoryName($SelfPath))
+            $action = New-ScheduledTaskAction -Execute $exe -Argument $argLine -WorkingDirectory $taskDir
             $trigger = switch ($st.Freq.SelectedIndex) {
                 0 { New-ScheduledTaskTrigger -Daily -At $at }
                 1 { New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $at }
@@ -8982,23 +9330,28 @@ function New-DashboardsPage {
     $root.Margin = (New-Thickness 30 22 24 18)
     foreach ($h in 'Auto', 'Auto', '*') { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = $(if ($h -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }); [void]$root.RowDefinitions.Add($rd) }
     # header
-    $head = [Windows.Controls.DockPanel]::new()
-    $tv = New-ButtonWithIcon 0xE7F4 'TV mode' 'AccentButton'; $tv.ToolTip = 'Full-screen wallboard that cycles through every dashboard (F11)'
-    $tv.Add_Click({ Show-TvMode })
-    [Windows.Controls.DockPanel]::SetDock($tv, 'Right'); [void]$head.Children.Add($tv)
-    $snap = New-ButtonWithIcon 0xE722 'Save as image' 'SubtleButton'; $snap.Margin = (New-Thickness 0 0 8 0); $snap.ToolTip = 'Save the current dashboard as a PNG'
-    $snap.Add_Click({ Save-DashboardImage })
-    [Windows.Controls.DockPanel]::SetDock($snap, 'Right'); [void]$head.Children.Add($snap)
-    $ttl = [Windows.Controls.StackPanel]::new()
+    $head = [Windows.Controls.Grid]::new()
+    foreach ($w in 'Auto', '*') { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = $(if ($w -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }); [void]$head.ColumnDefinitions.Add($cd) }
+    $ttl = [Windows.Controls.StackPanel]::new(); $ttl.Margin = (New-Thickness 0 0 16 0)
     [void]$ttl.Children.Add((New-Text 'Dashboards' 28 'TextPrimary' 'SemiBold' -Display))
     $script:DashSub = New-Text $DashBoards[$script:DashBoard].Sub 13 'TextSecondary'
     [void]$ttl.Children.Add($script:DashSub)
     [void]$head.Children.Add($ttl)
+    # actions wrap onto a second line on a narrow window instead of covering the title
+    $acts = [Windows.Controls.WrapPanel]::new(); $acts.HorizontalAlignment = 'Right'; $acts.VerticalAlignment = 'Center'
+    try { Add-DashHeaderExtras $acts } catch { Write-AevLog "Dashboard header: $($_.Exception.Message)" }
+    $snap = New-ButtonWithIcon 0xE722 'Save as image' 'SubtleButton'; $snap.Margin = (New-Thickness 0 2 8 2); $snap.ToolTip = 'Save the current dashboard as a PNG'
+    $snap.Add_Click({ Save-DashboardImage })
+    [void]$acts.Children.Add($snap)
+    $tv = New-ButtonWithIcon 0xE7F4 'TV mode' 'AccentButton'; $tv.Margin = (New-Thickness 0 2 0 2); $tv.ToolTip = 'Full-screen wallboard that cycles through every dashboard (F11)'
+    $tv.Add_Click({ Show-TvMode })
+    [void]$acts.Children.Add($tv)
+    [Windows.Controls.Grid]::SetColumn($acts, 1); [void]$head.Children.Add($acts)
     [void]$root.Children.Add($head)
     # tabs (segmented control)
     $seg = [Windows.Controls.Border]::new(); $seg.CornerRadius = [Windows.CornerRadius]::new(10); $seg.Padding = (New-Thickness 4 4 4 4); $seg.Margin = (New-Thickness 0 14 0 8); $seg.HorizontalAlignment = 'Left'
     Set-Res $seg ([Windows.Controls.Border]::BackgroundProperty) 'NeutralSoft'
-    $tabs = [Windows.Controls.StackPanel]::new(); $tabs.Orientation = 'Horizontal'
+    $tabs = [Windows.Controls.WrapPanel]::new()
     $script:DashTabs = @{}
     foreach ($k in $DashBoards.Keys) {
         $b = New-ButtonWithIcon $DashBoards[$k].Glyph $k $(if ($k -eq $script:DashBoard) { 'AccentButton' } else { 'SubtleButton' })
@@ -9049,6 +9402,7 @@ function Show-TvMode {
     if (-not $script:Model) { return }
     if ($script:TvWindow) { $script:TvWindow.Activate(); return }
     try {
+        Enter-TvTheme
         $tv = [Windows.Window]::new()
         $tv.WindowStyle = 'None'; $tv.ResizeMode = 'NoResize'; $tv.WindowState = 'Maximized'; $tv.Title = 'AEV wallboard'
         $tv.Resources.MergedDictionaries.Add($Window.Resources)
@@ -9079,7 +9433,7 @@ function Show-TvMode {
         $fsp = [Windows.Controls.StackPanel]::new(); [void]$fsp.Children.Add($foot); [void]$fsp.Children.Add($progress)
         [Windows.Controls.Grid]::SetRow($fsp, 2); [void]$root.Children.Add($fsp)
         $tv.Content = $root
-        $names = @($DashBoards.Keys)
+        $names = @(Get-TvBoardNames)
         $st = @{ Names = $names; Index = [math]::Max(0, [array]::IndexOf($names, $script:DashBoard)); Host = $hostCc; Title = $title; Dots = $dots; Clock = $clock; Progress = $progress; Root = $root; Started = [datetime]::Now; Seconds = 20; Paused = $false }
         $show = {
             param($s)
@@ -9115,11 +9469,1129 @@ function Show-TvMode {
                 }
                 $e.Handled = $true
             })
-        $tv.Add_Closed({ try { $this.Tag.Timer.Stop() } catch { }; $script:TvWindow = $null })
+        $tv.Add_Closed({ try { $this.Tag.Timer.Stop() } catch { }; $script:TvWindow = $null; Exit-TvTheme })
         $script:TvWindow = $tv
         $timer.Start()
         $tv.Show()
-    } catch { $script:TvWindow = $null; Show-Error $_ }
+    } catch { $script:TvWindow = $null; Exit-TvTheme; Show-Error $_ }
+}
+
+# =============================================================================================
+# v1.4: Actions (remediation tracker, risk register, tickets), Portfolio (multi-tenant), shared UI bits
+# =============================================================================================
+function Get-FindingKey { param($Finding) ("$($Finding.Area)|" + ("$($Finding.Finding)" -replace '\d+(\.\d+)?', 'N')) }
+function Get-AllFindings { @(Get-AnyRows $script:Model 'HealthChecks') }
+function Get-RiskEntry {
+    # The active risk acceptance for a finding, or $null (expired acceptances don't count).
+    param($Finding)
+    $r = $script:Settings.Risk[(Get-FindingKey $Finding)]
+    if (-not $r) { return $null }
+    $until = $null
+    try { if ("$($r.Until)") { $until = [datetime]::Parse("$($r.Until)") } } catch { }
+    if ($until -and $until -lt (Get-Date).Date) { return $null }
+    $r
+}
+function Update-RiskAcceptance {
+    # Accepted risks stop counting against the health score and drop out of the priorities list.
+    param($Model)
+    $ov = $Model.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
+    if (-not $ov) { return }
+    $sec = @($ov.Sections) | Where-Object { $_.Key -eq 'HealthChecks' } | Select-Object -First 1
+    if (-not $sec) { return }
+    $order = @{ High = 0; Medium = 1; Low = 2; Info = 3 }
+    foreach ($f in @($sec.Rows)) {
+        if (-not $f.PSObject.Properties['_OrigSeverity']) {
+            Add-Member -InputObject $f -NotePropertyName '_OrigSeverity' -NotePropertyValue "$($f.Severity)"
+            Add-Member -InputObject $f -NotePropertyName '_OrigDetail' -NotePropertyValue "$($f.Detail)"
+        }
+        $r = Get-RiskEntry $f
+        if ($r) {
+            $f.Severity = 'Info'; $f._Order = 3
+            $f.Detail = ("Risk accepted$(if ("$($r.Until)") { " until $($r.Until)" })$(if ("$($r.By)") { " by $($r.By)" }): $($r.Reason). " + $f._OrigDetail).Trim()
+        }
+        else { $f.Severity = $f._OrigSeverity; $f._Order = $order["$($f._OrigSeverity)"]; $f.Detail = $f._OrigDetail }
+    }
+    $sec.Rows = @($sec.Rows | Sort-Object _Order)
+    $h = @($sec.Rows | Where-Object { $_.Severity -eq 'High' }).Count
+    $m = @($sec.Rows | Where-Object { $_.Severity -eq 'Medium' }).Count
+    $l = @($sec.Rows | Where-Object { $_.Severity -eq 'Low' }).Count
+    try { $Model.Health.High = $h; $Model.Health.Medium = $m; $Model.Health.Low = $l; $Model.Health.Score = Get-AevHealthScore $h $m $l } catch { }
+}
+
+function New-MiniTable {
+    # A light read-only table for cards: header row, text cells, status-style pills for known words.
+    param($Rows, [string[]]$Cols, [int]$Max = 12, [hashtable]$Headers = @{}, [double[]]$Widths = @())
+    $g = [Windows.Controls.Grid]::new()
+    for ($ci = 0; $ci -lt $Cols.Count; $ci++) { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = [Windows.GridLength]::new($(if ($Widths.Count -gt $ci) { $Widths[$ci] } else { 1 }), 'Star'); [void]$g.ColumnDefinitions.Add($cd) }
+    $rows = @($Rows | Select-Object -First $Max)
+    for ($r = 0; $r -le $rows.Count; $r++) { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = [Windows.GridLength]::Auto; [void]$g.RowDefinitions.Add($rd) }
+    for ($c = 0; $c -lt $Cols.Count; $c++) {
+        $label = if ($Headers.ContainsKey($Cols[$c])) { $Headers[$Cols[$c]] } else { ($Cols[$c] -creplace '([a-z])([A-Z])', '$1 $2') }
+        $h = New-Text $label 12 'TextTertiary' 'SemiBold'; $h.Margin = (New-Thickness 0 0 12 8)
+        [Windows.Controls.Grid]::SetColumn($h, $c); [void]$g.Children.Add($h)
+    }
+    $kinds = @{ Pass = 'Good'; Gap = 'Bad'; Review = 'Warn'; High = 'Bad'; Medium = 'Warn'; Low = 'Info'; Info = 'Neutral'; Expired = 'Bad'; Expiring = 'Warn'; 'At risk' = 'Bad'; 'Needs attention' = 'Warn'; Healthy = 'Good'; Open = 'Neutral'; 'In progress' = 'Info'; Blocked = 'Bad'; Done = 'Good'; Worse = 'Bad'; Better = 'Good' }
+    for ($r = 0; $r -lt $rows.Count; $r++) {
+        for ($c = 0; $c -lt $Cols.Count; $c++) {
+            $v = "$(Get-RowValue $rows[$r] $Cols[$c])"
+            $el = if ($kinds.ContainsKey($v)) { $p = New-StatusPill $v $kinds[$v]; $p.HorizontalAlignment = 'Left'; $p } else { $t = New-Text $v 13 'TextPrimary' -Wrap; $t }
+            $el.Margin = (New-Thickness 0 5 12 5); $el.VerticalAlignment = 'Top'
+            [Windows.Controls.Grid]::SetColumn($el, $c); [Windows.Controls.Grid]::SetRow($el, $r + 1); [void]$g.Children.Add($el)
+        }
+    }
+    if (-not $rows.Count) { return (New-Text 'Nothing to show here. Good news.' 13 'TextSecondary') }
+    if (@($Rows).Count -gt $Max) {
+        $sp = [Windows.Controls.StackPanel]::new(); [void]$sp.Children.Add($g)
+        [void]$sp.Children.Add((New-Text "Showing $Max of $(@($Rows).Count)." 12 'TextTertiary'))
+        return $sp
+    }
+    $g
+}
+function New-StatCard {
+    param([string]$Label, [string]$Value, [string]$Sub = '', [string]$Kind = 'TextPrimary')
+    $card = New-Card (New-Thickness 18 14 18 14); $card.Margin = (New-Thickness 0 0 12 12); $card.MinWidth = 170
+    $sp = [Windows.Controls.StackPanel]::new()
+    [void]$sp.Children.Add((New-Text $Label 12.5 'TextSecondary' 'SemiBold'))
+    $v = New-Text $Value 30 $Kind 'SemiBold' -Display; $v.Margin = (New-Thickness 0 2 0 0); [void]$sp.Children.Add($v)
+    if ($Sub) { [void]$sp.Children.Add((New-Text $Sub 12 'TextTertiary')) }
+    $card.Child = $sp
+    try { Add-HoverLift $card } catch { }
+    $card
+}
+function New-PageShell {
+    # Scrolling page with the standard header; returns @{ Root; Body }
+    param([string]$Title, [string]$Subtitle)
+    $sv = [Windows.Controls.ScrollViewer]::new(); $sv.VerticalScrollBarVisibility = 'Auto'
+    $sp = [Windows.Controls.StackPanel]::new(); $sp.Margin = (New-Thickness 36 26 36 32)
+    [void]$sp.Children.Add((New-PageHeader $Title $Subtitle))
+    $sv.Content = $sp
+    @{ Root = $sv; Body = $sp }
+}
+function Update-CustomPage {
+    # Rebuild one of the v1.4 pages in place after its data changed.
+    param([string]$Name)
+    try {
+        $el = switch ($Name) { 'Actions' { New-ActionsPage } 'Portfolio' { New-PortfolioPage } 'Insights' { New-InsightsPage } 'Dashboards' { New-DashboardsPage } }
+        if ($el) { $script:Pages[$Name] = $el; if ($script:CurrentPage -eq $Name) { Show-Page $Name } }
+    } catch { Write-AevLog "Page '$Name': $($_.Exception.Message) $(Get-ErrorDetail $_)" }
+}
+
+# ---- Actions: owners, due dates, status, tickets, accepted risks --------------------------------
+function Get-ActionEntry { param($Finding) $a = $script:Settings.Actions[(Get-FindingKey $Finding)]; if ($a) { $a } else { @{ Owner = ''; Due = ''; Status = 'Open'; Ticket = ''; Notes = '' } } }
+function Get-FindingTicketText {
+    param($Finding)
+    $sev = if ($Finding.PSObject.Properties['_OrigSeverity']) { $Finding._OrigSeverity } else { $Finding.Severity }
+    $detail = if ($Finding.PSObject.Properties['_OrigDetail']) { $Finding._OrigDetail } else { $Finding.Detail }
+    $lines = @("[$sev] $($Finding.Finding)", '', "Area: $($Finding.Area)", "Tenant: $($script:Model.TenantName)", '')
+    if ("$detail") { $lines += @('Detail:', "$detail", '') }
+    if ("$($Finding._Why)") { $lines += @('Why it matters:', "$($Finding._Why)", '') }
+    if ("$($Finding._How)") { $lines += @('How to fix:', "$($Finding._How)", '') }
+    if ("$($Finding._Doc)") { $lines += @("Microsoft guidance: $($Finding._Doc)", '') }
+    $lines += "Raised from AEV $AppVersion on $(Get-Date -Format 'd MMMM yyyy')."
+    $lines -join "`r`n"
+}
+function New-FindingTicket {
+    param($Finding)
+    $body = Get-FindingTicketText $Finding
+    try { [Windows.Clipboard]::SetText($body) } catch { }
+    $tpl = "$($script:Settings.TicketUrl)".Trim()
+    if ($tpl -match '^https://') {
+        $title = "$($Finding.Finding)"; if ($title.Length -gt 150) { $title = $title.Substring(0, 150) }
+        $short = if ($body.Length -gt 1500) { $body.Substring(0, 1500) } else { $body }
+        $url = $tpl.Replace('{title}', [uri]::EscapeDataString($title)).Replace('{body}', [uri]::EscapeDataString($short))
+        Start-Process $url
+        Show-Toast 'Opened your ticket system. The full text is also on the clipboard.' 'Good'
+    }
+    else { Show-Toast 'Ticket text copied. Paste it into your ticket system (set a ticket link in Actions to open it automatically).' 'Good' }
+}
+function Show-TicketSettingsDialog {
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'Paste the "new ticket" link for your system. AEV fills in {title} and {body} and opens it in your browser, so you stay signed in as yourself. Nothing is sent by AEV.' 13 'TextSecondary' -Wrap))
+    $f = New-DialogField 'New ticket link' "$($script:Settings.TicketUrl)" ''
+    [void]$body.Children.Add($f.Panel)
+    [void]$body.Children.Add((New-Text 'Examples' 12 'TextSecondary' 'SemiBold'))
+    foreach ($ex in @(
+            'ServiceNow:  https://YOURINSTANCE.service-now.com/incident.do?sys_id=-1&sysparm_query=short_description={title}^description={body}',
+            'Jira:  https://YOURSITE.atlassian.net/secure/CreateIssueDetails!init.jspa?pid=10000&issuetype=10001&summary={title}&description={body}',
+            'Azure DevOps:  https://dev.azure.com/ORG/PROJECT/_workitems/create/Issue?[System.Title]={title}&[System.Description]={body}',
+            'GitHub:  https://github.com/OWNER/REPO/issues/new?title={title}&body={body}')) {
+        $t = New-Text $ex 11.5 'TextTertiary' -Wrap; $t.Margin = (New-Thickness 0 4 0 0); [void]$body.Children.Add($t)
+    }
+    $script:DialogState = @{ Url = $f.Box }
+    Show-AevDialog 'Ticket system' $body 'Save' {
+        $script:Settings.TicketUrl = $script:DialogState.Url.Text.Trim()
+        Save-AevSettings; Hide-AevDialog; Show-Toast 'Ticket link saved' 'Good'
+    }
+}
+function Show-FindingDialog {
+    param($Finding)
+    $a = Get-ActionEntry $Finding
+    $r = $script:Settings.Risk[(Get-FindingKey $Finding)]
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text "$($Finding.Finding)" 14 'TextPrimary' 'SemiBold' -Wrap))
+    $fOwner = New-DialogField 'Owner' "$($a.Owner)" ''
+    $fDue = New-DialogField 'Due date (yyyy-mm-dd)' "$($a.Due)" ''
+    $fTicket = New-DialogField 'Ticket reference or link' "$($a.Ticket)" ''
+    $fNotes = New-DialogField 'Notes' "$($a.Notes)" ''
+    $status = New-Combo @('Open', 'In progress', 'Blocked', 'Done') ([math]::Max(0, [array]::IndexOf(@('Open', 'In progress', 'Blocked', 'Done'), "$($a.Status)"))) 200
+    $status.HorizontalAlignment = 'Left'
+    foreach ($x in $fOwner.Panel, $fDue.Panel, (New-LabeledControl 'Status' $status), $fTicket.Panel, $fNotes.Panel) { [void]$body.Children.Add($x) }
+    $sep = [Windows.Controls.Border]::new(); $sep.Height = 1; $sep.Margin = (New-Thickness 0 12 0 10); Set-Res $sep ([Windows.Controls.Border]::BackgroundProperty) 'CardBorder'
+    [void]$body.Children.Add($sep)
+    $cb = [Windows.Controls.CheckBox]::new(); $cb.Content = 'Accept this risk (it stops counting against the health score)'; $cb.IsChecked = [bool]$r
+    [void]$body.Children.Add($cb)
+    $fReason = New-DialogField 'Reason (shown in the risk register and in reports)' "$(if ($r) { $r.Reason })" ''
+    $fUntil = New-DialogField 'Review date (yyyy-mm-dd). The finding comes back after this date.' "$(if ($r) { $r.Until } else { (Get-Date).AddMonths(6).ToString('yyyy-MM-dd') })" ''
+    [void]$body.Children.Add($fReason.Panel); [void]$body.Children.Add($fUntil.Panel)
+    $script:DialogState = @{ F = $Finding; Owner = $fOwner.Box; Due = $fDue.Box; Ticket = $fTicket.Box; Notes = $fNotes.Box; Status = $status; Accept = $cb; Reason = $fReason.Box; Until = $fUntil.Box }
+    Show-AevDialog 'Manage finding' $body 'Save' {
+        $s = $script:DialogState
+        $key = Get-FindingKey $s.F
+        foreach ($box in $s.Due, $s.Until) {
+            $txt = $box.Text.Trim(); $d = [datetime]::MinValue
+            if ($txt -and -not [datetime]::TryParse($txt, [ref]$d)) { Show-Toast "'$txt' is not a date. Use yyyy-mm-dd." 'Warn'; return $false }
+        }
+        if ($s.Accept.IsChecked -and -not $s.Reason.Text.Trim()) { Show-Toast 'Give a reason for accepting the risk.' 'Warn'; return $false }
+        $script:Settings.Actions[$key] = @{ Owner = $s.Owner.Text.Trim(); Due = $s.Due.Text.Trim(); Status = "$($s.Status.SelectedItem)"; Ticket = $s.Ticket.Text.Trim(); Notes = $s.Notes.Text.Trim(); Finding = "$($s.F.Finding)"; Updated = (Get-Date).ToString('yyyy-MM-dd') }
+        if ($s.Accept.IsChecked) { $script:Settings.Risk[$key] = @{ Reason = $s.Reason.Text.Trim(); Until = $s.Until.Text.Trim(); By = "$env:USERNAME"; On = (Get-Date).ToString('yyyy-MM-dd'); Finding = "$($s.F.Finding)" } }
+        else { $script:Settings.Risk.Remove($key) }
+        Save-AevSettings
+        Hide-AevDialog
+        try { Show-Model $script:Model } catch { Show-Error $_ }
+        Show-Toast 'Saved' 'Good'
+    }
+}
+function New-ActionsPage {
+    $shell = New-PageShell 'Actions' 'Who is fixing what, by when - and the risks you have chosen to accept'
+    $body = $shell.Body
+    $all = @(Get-AllFindings)
+    $today = (Get-Date).Date
+    $work = @($all | Where-Object { $_.Severity -in 'High', 'Medium' })
+    $accepted = @($all | Where-Object { Get-RiskEntry $_ })
+    $entries = @($work | ForEach-Object { $a = Get-ActionEntry $_; [pscustomobject]@{ F = $_; A = $a; Overdue = $(try { "$($a.Due)" -and "$($a.Status)" -ne 'Done' -and ([datetime]::Parse("$($a.Due)") -lt $today) } catch { $false }) } })
+    $cmds = [Windows.Controls.WrapPanel]::new(); $cmds.Margin = (New-Thickness 0 0 0 4)
+    $bT = New-ButtonWithIcon 0xE8A7 'Ticket system' 'StandardButton'; $bT.Margin = (New-Thickness 0 0 8 8); $bT.Add_Click({ Show-TicketSettingsDialog }); [void]$cmds.Children.Add($bT)
+    $bE = New-ButtonWithIcon 0xE896 'Export tracker (CSV)' 'StandardButton'; $bE.Margin = (New-Thickness 0 0 8 8); $bE.Add_Click({ Export-ActionTracker }); [void]$cmds.Children.Add($bE)
+    [void]$body.Children.Add($cmds)
+    $stats = [Windows.Controls.WrapPanel]::new()
+    [void]$stats.Children.Add((New-StatCard 'To fix' "$($work.Count)" 'high and medium findings'))
+    [void]$stats.Children.Add((New-StatCard 'Unassigned' "$(@($entries | Where-Object { -not "$($_.A.Owner)" }).Count)" 'no owner yet' $(if (@($entries | Where-Object { -not "$($_.A.Owner)" }).Count) { 'Warn' } else { 'Good' })))
+    [void]$stats.Children.Add((New-StatCard 'In progress' "$(@($entries | Where-Object { "$($_.A.Status)" -eq 'In progress' }).Count)" 'being worked on' 'Info'))
+    [void]$stats.Children.Add((New-StatCard 'Overdue' "$(@($entries | Where-Object { $_.Overdue }).Count)" 'past the due date' $(if (@($entries | Where-Object { $_.Overdue }).Count) { 'Bad' } else { 'Good' })))
+    [void]$stats.Children.Add((New-StatCard 'Risks accepted' "$($accepted.Count)" 'not counted in the score'))
+    [void]$body.Children.Add($stats)
+
+    # What changed since the last refresh
+    $changes = @($script:Model.Changes | Where-Object { $_ } | Select-Object -First 6)
+    if ($changes.Count) {
+        $cc = New-ChartCard 'What changed' "Since the previous refresh$(if ($script:Model.PreviousSnapshot) { " ($(([datetime]$script:Model.PreviousSnapshot).ToString('d MMM HH:mm')))" })" (New-MiniTable $changes @('Impact', 'Area', 'Change', 'Detail', 'Delta') 6 @{} @(0.9, 0.9, 1.4, 2.8, 0.6)) 'All changes' 'Changes'
+        $cc.Margin = (New-Thickness 0 4 0 16); [void]$body.Children.Add($cc)
+    }
+
+    [void]$body.Children.Add((New-Text 'Remediation tracker' 18 'TextPrimary' 'SemiBold' -Display))
+    $list = [Windows.Controls.StackPanel]::new(); $list.Margin = (New-Thickness 0 10 0 0)
+    $i = 0
+    foreach ($e in ($entries | Sort-Object @{ e = { -not $_.Overdue } }, @{ e = { $_.F._Order } } | Select-Object -First 60)) {
+        $card = New-Card (New-Thickness 16 12 16 12); $card.Margin = (New-Thickness 0 0 0 8)
+        $dp = [Windows.Controls.DockPanel]::new()
+        $btns = [Windows.Controls.StackPanel]::new(); $btns.Orientation = 'Horizontal'; $btns.VerticalAlignment = 'Center'
+        [Windows.Controls.DockPanel]::SetDock($btns, 'Right')
+        $b1 = New-ButtonWithIcon 0xE70F 'Manage' 'StandardButton'; $b1.Tag = $e.F; $b1.ToolTip = 'Set an owner, due date and status, or accept the risk'; $b1.Add_Click({ Show-FindingDialog $this.Tag }); [void]$btns.Children.Add($b1)
+        $b2 = New-ButtonWithIcon 0xE8A7 'Ticket' 'SubtleButton'; $b2.Tag = $e.F; $b2.Margin = (New-Thickness 6 0 0 0); $b2.ToolTip = 'Copy as a ticket and open your ticket system'; $b2.Add_Click({ New-FindingTicket $this.Tag }); [void]$btns.Children.Add($b2)
+        [void]$dp.Children.Add($btns)
+        $pill = New-StatusPill "$($e.F.Severity)" $(if ($e.F.Severity -eq 'High') { 'Bad' } else { 'Warn' }); $pill.VerticalAlignment = 'Top'; $pill.Margin = (New-Thickness 0 2 12 0); $pill.MinWidth = 62
+        [void]$dp.Children.Add($pill)
+        $sp = [Windows.Controls.StackPanel]::new(); $sp.Margin = (New-Thickness 0 0 12 0)
+        [void]$sp.Children.Add((New-Text "$($e.F.Finding)" 14 'TextPrimary' 'SemiBold' -Wrap))
+        $meta = @("$($e.F.Area)")
+        $meta += $(if ("$($e.A.Owner)") { "Owner: $($e.A.Owner)" } else { 'No owner' })
+        if ("$($e.A.Due)") { $meta += "Due $($e.A.Due)$(if ($e.Overdue) { ' (overdue)' })" }
+        $meta += "$($e.A.Status)"
+        if ("$($e.A.Ticket)") { $meta += "$($e.A.Ticket)" }
+        [void]$sp.Children.Add((New-Text ($meta -join "  $([char]0xB7)  ") 12.5 $(if ($e.Overdue) { 'Bad' } else { 'TextSecondary' }) -Wrap))
+        [void]$dp.Children.Add($sp)
+        $card.Child = $dp
+        try { Invoke-EntranceAnimation $card ([math]::Min(400, 25 * $i)) 10 240 } catch { }
+        [void]$list.Children.Add($card); $i++
+    }
+    if (-not $entries.Count) { [void]$list.Children.Add((New-InfoBar 'Good' 'Nothing to fix' 'There are no high or medium findings right now.')) }
+    [void]$body.Children.Add($list)
+
+    [void]$body.Children.Add((New-Text 'Risk register' 18 'TextPrimary' 'SemiBold' -Display))
+    $reg = @($accepted | ForEach-Object { $r = Get-RiskEntry $_; [pscustomobject]@{ Finding = "$($_.Finding)"; Area = "$($_.Area)"; WasSeverity = "$($_._OrigSeverity)"; Reason = "$($r.Reason)"; AcceptedBy = "$($r.By)"; On = "$($r.On)"; ReviewBy = "$($r.Until)"; _F = $_ } })
+    $rc = New-Card (New-Thickness 18 14 18 14); $rc.Margin = (New-Thickness 0 10 0 0)
+    if ($reg.Count) {
+        $rsp = [Windows.Controls.StackPanel]::new()
+        [void]$rsp.Children.Add((New-MiniTable $reg @('WasSeverity', 'Finding', 'Reason', 'AcceptedBy', 'ReviewBy') 40 @{ WasSeverity = 'Severity'; AcceptedBy = 'Accepted by'; ReviewBy = 'Review by' } @(0.8, 2.4, 2, 1, 0.9)))
+        [void]$rsp.Children.Add((New-Text 'To withdraw an acceptance, find it in Overview > Health checks (it shows as Info), or let its review date pass.' 12 'TextTertiary' -Wrap))
+        $rw = [Windows.Controls.WrapPanel]::new(); $rw.Margin = (New-Thickness 0 8 0 0)
+        foreach ($x in $reg) { $b = New-ButtonWithIcon 0xE7A7 "Withdraw: $(if ($x.Finding.Length -gt 46) { $x.Finding.Substring(0, 46) + '...' } else { $x.Finding })" 'SubtleButton'; $b.Tag = $x._F; $b.Margin = (New-Thickness 0 0 8 6); $b.Add_Click({ $script:Settings.Risk.Remove((Get-FindingKey $this.Tag)); Save-AevSettings; try { Show-Model $script:Model } catch { }; Show-Toast 'Risk acceptance withdrawn' 'Info' }); [void]$rw.Children.Add($b) }
+        [void]$rsp.Children.Add($rw)
+        $rc.Child = $rsp
+    }
+    else { $rc.Child = (New-Text 'No risks have been accepted. Use Manage on a finding to accept a risk with a reason and a review date.' 13 'TextSecondary' -Wrap) }
+    [void]$body.Children.Add($rc)
+    $shell.Root
+}
+function Export-ActionTracker {
+    try {
+        $dlg = [Microsoft.Win32.SaveFileDialog]::new(); $dlg.Filter = 'CSV (*.csv)|*.csv'
+        $dlg.FileName = ('AEV-actions-{0}-{1}.csv' -f (Get-SafeFileName $script:Model.TenantName), (Get-Date -Format 'yyyyMMdd'))
+        if (-not $dlg.ShowDialog($Window)) { return }
+        @(Get-AllFindings | ForEach-Object { $a = Get-ActionEntry $_; $r = Get-RiskEntry $_
+                [pscustomobject]@{ Severity = "$(if ($_.PSObject.Properties['_OrigSeverity']) { $_._OrigSeverity } else { $_.Severity })"; Area = $_.Area; Finding = $_.Finding; Owner = $a.Owner; Due = $a.Due; Status = $a.Status; Ticket = $a.Ticket; Notes = $a.Notes; RiskAccepted = [bool]$r; RiskReason = $(if ($r) { $r.Reason }); RiskReviewBy = $(if ($r) { $r.Until }) } }) |
+            Export-Csv -Path $dlg.FileName -NoTypeInformation -Encoding UTF8
+        Show-Toast 'Tracker exported' 'Good' 'Open' $dlg.FileName
+    } catch { Show-Error $_ }
+}
+
+# ---- Portfolio: every tenant you have looked at, side by side -------------------------------------
+function Get-PortfolioTenants {
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $script:Model) { return @() }
+    $curSeries = @(Get-DSeriesRaw 'HealthScore' | ForEach-Object { $_.Value })
+    $curMetrics = $null
+    try { $curMetrics = @($script:Model.History)[-1].Metrics } catch { }
+    # the open tenant shows what is on screen now (Azure findings and accepted risks included), not the last saved snapshot
+    $live = {
+        param($m)
+        $o = [ordered]@{}
+        if ($m) { foreach ($p in $m.PSObject.Properties) { $o[$p.Name] = $p.Value } }
+        try { $hl = $script:Model.Health; if ($null -ne $hl.Score) { $o['HealthScore'] = $hl.Score; $o['HighFindings'] = $hl.High; $o['MediumFindings'] = $hl.Medium; $o['PriorityFindings'] = [int]$hl.High + [int]$hl.Medium } } catch { }
+        [pscustomobject]$o
+    }
+    $curMetrics = & $live $curMetrics
+    if ($script:Model.IsDemo) {
+        $out.Add([pscustomobject]@{ Name = $script:Model.TenantName; TenantId = $script:Model.TenantId; Taken = $script:Model.Collected; Metrics = $curMetrics; Sets = $null; Series = $curSeries; Current = $true })
+        $i = 0
+        foreach ($d in @(@('Harbourline Asia Pacific', 9, 5), @('Harbourline Europe', -6, -4), @('Northgate Chambers (acquired)', -19, -11), @('Harbourline Ventures', 4, 2))) {
+            $mm = [ordered]@{}
+            if ($curMetrics) { foreach ($p in $curMetrics.PSObject.Properties) {
+                    $v = $p.Value
+                    if ($null -ne $v -and $MetricInfo.Contains($p.Name)) {
+                        $dir = $MetricInfo[$p.Name][1]
+                        if ($p.Name -like '*Pct' -or $p.Name -eq 'HealthScore') { $v = [math]::Max(5, [math]::Min(100, [math]::Round([double]$v + $d[1] * $(if ($p.Name -eq 'HealthScore') { 1 } else { 0.6 }), 1))) }
+                        elseif ($dir -eq 'down') { $v = [math]::Max(0, [math]::Round([double]$v * (1 - $d[1] / 40.0))) }
+                        else { $v = [math]::Round([double]$v * (0.35 + 0.2 * $i)) }
+                    }
+                    $mm[$p.Name] = $v
+                } }
+            $out.Add([pscustomobject]@{ Name = $d[0]; TenantId = "demo-$i"; Taken = (Get-Date).AddHours( - (3 + 9 * $i)); Metrics = [pscustomobject]$mm; Sets = $null; Series = @($curSeries | ForEach-Object { [math]::Max(5, [math]::Min(100, $_ + $d[1] + $d[2] * 0.2)) }); Current = $false })
+            $i++
+        }
+        return $out.ToArray()
+    }
+    if (-not (Test-Path $HistoryDir)) { return @() }
+    foreach ($dir in (Get-ChildItem -Path $HistoryDir -Directory -ErrorAction SilentlyContinue)) {
+        try {
+            $files = @(Get-ChildItem -Path $dir.FullName -Filter '*.json' | Sort-Object Name | Select-Object -Last 30)
+            if (-not $files.Count) { continue }
+            $snaps = @($files | ForEach-Object { try { Get-Content -Path $_.FullName -Raw | ConvertFrom-Json } catch { } } | Where-Object { $_ -and $_.Metrics })
+            if (-not $snaps.Count) { continue }
+            $last = $snaps[-1]
+            $name = $dir.Name
+            $nf = Join-Path $dir.FullName 'tenant.txt'
+            if (Test-Path $nf) { $name = "$(Get-Content -Path $nf -TotalCount 1)".Trim() }
+            else { $t = @($script:Settings.Tenants | Where-Object { "$($_.TenantId)" -eq $dir.Name })[0]; if ($t) { $name = "$($t.Name)" } }
+            $out.Add([pscustomobject]@{ Name = $name; TenantId = $dir.Name; Taken = $(try { [datetime]::Parse("$($last.Taken)") } catch { $files[-1].LastWriteTime }); Metrics = $(if ($dir.Name -eq "$($script:Model.TenantId)") { & $live $last.Metrics } else { $last.Metrics }); Sets = $last.Sets
+                    Series = @($snaps | ForEach-Object { if ($null -ne $_.Metrics.HealthScore) { [double]$_.Metrics.HealthScore } }); Current = ($dir.Name -eq "$($script:Model.TenantId)") })
+        } catch { }
+    }
+    @($out | Sort-Object @{ e = { -not $_.Current } }, Name)
+}
+function Save-TenantName {
+    try {
+        if (-not $script:Model -or $script:Model.IsDemo -or -not "$($script:Model.TenantId)") { return }
+        $dir = Join-Path $HistoryDir "$($script:Model.TenantId)"
+        if (Test-Path $dir) { Set-Content -Path (Join-Path $dir 'tenant.txt') -Value "$($script:Model.TenantName)" -Encoding UTF8 }
+    } catch { }
+}
+function Format-MetricValue { param($Value, [string]$Key) if ($null -eq $Value -or "$Value" -eq '') { return '-' }; if ($Key -like '*Pct') { return "$Value%" }; if ($Key -eq 'MonthlyWaste') { return ('{0}{1:N0}' -f $script:Model.Currency, [double]$Value) }; "$Value" }
+function Update-PortfolioCompare {
+    try {
+        $ts = @($script:PortfolioTenants); $a = $ts[$script:PfA.SelectedIndex]; $b = $ts[$script:PfB.SelectedIndex]
+        if (-not $a -or -not $b) { return }
+        $rows = foreach ($k in $MetricInfo.Keys) {
+            $va = Get-RowValue $a.Metrics $k; $vb = Get-RowValue $b.Metrics $k
+            if ($null -eq $va -and $null -eq $vb) { continue }
+            $verdict = ''
+            if ($null -ne $va -and $null -ne $vb -and $MetricInfo[$k][1] -ne 'none' -and [double]$va -ne [double]$vb) {
+                $aBetter = if ($MetricInfo[$k][1] -eq 'up') { [double]$va -gt [double]$vb } else { [double]$va -lt [double]$vb }
+                $verdict = if ($aBetter) { 'Better' } else { 'Worse' }
+            }
+            [pscustomobject]@{ Measure = $MetricInfo[$k][0]; A = (Format-MetricValue $va $k); B = (Format-MetricValue $vb $k); Verdict = $verdict }
+        }
+        $script:PfCompareHost.Content = New-MiniTable @($rows) @('Measure', 'A', 'B', 'Verdict') 40 @{ A = $a.Name; B = $b.Name; Verdict = "$($a.Name) is" } @(1.6, 1.2, 1.2, 1)
+    } catch { Write-AevLog "Portfolio compare: $($_.Exception.Message)" }
+}
+function Update-PortfolioDrift {
+    try {
+        $ts = @($script:PortfolioTenants); $base = $ts[$script:PfBase.SelectedIndex]
+        if (-not $base) { return }
+        $sp = [Windows.Controls.StackPanel]::new()
+        foreach ($t in ($ts | Where-Object { $_.TenantId -ne $base.TenantId })) {
+            $rows = New-Object System.Collections.Generic.List[object]
+            foreach ($k in $MetricInfo.Keys) {
+                $dirn = $MetricInfo[$k][1]; if ($dirn -eq 'none') { continue }
+                $vb = Get-RowValue $base.Metrics $k; $vt = Get-RowValue $t.Metrics $k
+                if ($null -eq $vb -or $null -eq $vt) { continue }
+                $gap = if ($dirn -eq 'up') { [double]$vb - [double]$vt } else { [double]$vt - [double]$vb }
+                $tol = if ($k -like '*Pct' -or $k -eq 'HealthScore') { 5 } else { [math]::Max(1, [math]::Abs([double]$vb) * 0.2) }
+                if ($gap -gt $tol) { $rows.Add([pscustomobject]@{ Drift = $MetricInfo[$k][0]; Baseline = (Format-MetricValue $vb $k); ThisTenant = (Format-MetricValue $vt $k); _Gap = $gap }) }
+            }
+            foreach ($setName in 'CaPolicies') {
+                $bs = @(Get-RowValue $base.Sets $setName); $tsn = @(Get-RowValue $t.Sets $setName)
+                foreach ($missing in @($bs | Where-Object { $_ -and ($tsn -notcontains $_) } | Select-Object -First 6)) { $rows.Add([pscustomobject]@{ Drift = 'Conditional Access policy missing'; Baseline = "$missing"; ThisTenant = 'Not found'; _Gap = 50 }) }
+            }
+            [void]$sp.Children.Add((New-Text "$($t.Name)" 14 'TextPrimary' 'SemiBold'))
+            $tbl = if ($rows.Count) { New-MiniTable @($rows | Sort-Object _Gap -Descending) @('Drift', 'Baseline', 'ThisTenant') 10 @{ ThisTenant = 'This tenant' } } else { New-Text 'In line with the baseline.' 13 'Good' }
+            $tbl.Margin = (New-Thickness 0 6 0 16); [void]$sp.Children.Add($tbl)
+        }
+        if ($ts.Count -lt 2) { [void]$sp.Children.Add((New-Text 'Sign in to a second tenant to compare against a baseline.' 13 'TextSecondary')) }
+        $script:PfDriftHost.Content = $sp
+    } catch { Write-AevLog "Portfolio drift: $($_.Exception.Message)" }
+}
+function New-PortfolioPage {
+    $shell = New-PageShell 'Portfolio' 'Every tenant you manage on one screen, from the last time AEV looked at each'
+    $body = $shell.Body
+    $ts = @(Get-PortfolioTenants); $script:PortfolioTenants = $ts
+    if ($script:Model.IsDemo) { [void]$body.Children.Add((New-InfoBar 'Info' 'Sample portfolio' 'These tenants are fictional. With real sign-ins, each tenant you open in AEV appears here automatically from its saved snapshots.')); $body.Children[$body.Children.Count - 1].Margin = (New-Thickness 0 0 0 14) }
+    $avg = if ($ts.Count) { [math]::Round((@($ts | ForEach-Object { [double](Get-RowValue $_.Metrics 'HealthScore') }) | Measure-Object -Average).Average) } else { 0 }
+    $stats = [Windows.Controls.WrapPanel]::new()
+    [void]$stats.Children.Add((New-StatCard 'Tenants' "$($ts.Count)" 'with saved snapshots'))
+    [void]$stats.Children.Add((New-StatCard 'Average health' "$avg" 'out of 100' $(if ($avg -ge 80) { 'Good' } elseif ($avg -ge 60) { 'Warn' } else { 'Bad' })))
+    [void]$stats.Children.Add((New-StatCard 'High findings' "$((@($ts | ForEach-Object { [double](Get-RowValue $_.Metrics 'HighFindings') }) | Measure-Object -Sum).Sum)" 'across all tenants' 'Bad'))
+    $stale = @($ts | Where-Object { $_.Taken -lt (Get-Date).AddDays(-7) }).Count
+    [void]$stats.Children.Add((New-StatCard 'Stale' "$stale" 'not refreshed for 7 days' $(if ($stale) { 'Warn' } else { 'Good' })))
+    [void]$body.Children.Add($stats)
+
+    $cols = @(@('Tenant', 2.6), @('Health', 0.8), @('Secure', 0.9), @('High', 0.6), @('Med', 0.6), @('MFA', 0.8), @('Devices', 0.9), @('Trend', 1), @('Seen', 1), @('', 1))
+    $tips = @('', 'AEV health score out of 100', 'Microsoft Secure Score', 'High findings', 'Medium findings', 'Members covered by an MFA policy', 'Device compliance', 'Health score over time', 'When AEV last refreshed this tenant', '')
+    $grid = [Windows.Controls.Grid]::new()
+    foreach ($c in $cols) { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = [Windows.GridLength]::new($c[1], 'Star'); [void]$grid.ColumnDefinitions.Add($cd) }
+    for ($r = 0; $r -le $ts.Count; $r++) { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = [Windows.GridLength]::Auto; [void]$grid.RowDefinitions.Add($rd) }
+    for ($c = 0; $c -lt $cols.Count; $c++) { $h = New-Text $cols[$c][0] 12 'TextTertiary' 'SemiBold'; $h.Margin = (New-Thickness 0 0 8 10); if ($tips[$c]) { $h.ToolTip = $tips[$c] }; [Windows.Controls.Grid]::SetColumn($h, $c); [void]$grid.Children.Add($h) }
+    $ri = 1
+    foreach ($t in ($ts | Sort-Object { [double](Get-RowValue $_.Metrics 'HealthScore') })) {
+        $hs = Get-RowValue $t.Metrics 'HealthScore'
+        $cells = @(
+            $(& { $n = New-Text "$($t.Name)" 14 'TextPrimary' 'SemiBold'; $n.TextTrimming = 'CharacterEllipsis'; $n.ToolTip = "$($t.Name)$(if ($t.Current) { ' (open now)' })"; $n }),
+            $(New-Text (Format-MetricValue $hs 'HealthScore') 20 $(if ($null -eq $hs) { 'TextTertiary' } elseif ([double]$hs -ge 80) { 'Good' } elseif ([double]$hs -ge 60) { 'Warn' } else { 'Bad' }) 'SemiBold' -Display),
+            $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'SecureScorePct') 'SecureScorePct') 14),
+            $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'HighFindings') 'x') 14 $(if ([double](Get-RowValue $t.Metrics 'HighFindings') -gt 0) { 'Bad' } else { 'TextPrimary' }) 'SemiBold'),
+            $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'MediumFindings') 'x') 14),
+            $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'CaMfaCoveragePct') 'CaMfaCoveragePct') 14),
+            $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'DeviceCompliancePct') 'DeviceCompliancePct') 14),
+            $(if (@($t.Series).Count -ge 2) { New-Sparkline @($t.Series) 52 24 'Accent' } else { New-Text 'no history' 12 'TextTertiary' }),
+            $(& { $x = New-Text $t.Taken.ToString('d MMM') 13 $(if ($t.Taken -lt (Get-Date).AddDays(-7)) { 'Warn' } else { 'TextSecondary' }); $x.ToolTip = $t.Taken.ToString('d MMM yyyy HH:mm'); $x })
+        )
+        for ($c = 0; $c -lt $cells.Count; $c++) { $cells[$c].VerticalAlignment = 'Center'; if ($c -gt 0) { $cells[$c].HorizontalAlignment = 'Left' }; $cells[$c].Margin = (New-Thickness 0 9 8 9); [Windows.Controls.Grid]::SetColumn($cells[$c], $c); [Windows.Controls.Grid]::SetRow($cells[$c], $ri); [void]$grid.Children.Add($cells[$c]) }
+        if (-not $t.Current -and -not $script:Model.IsDemo) {
+            $b = New-ButtonWithIcon 0xE8AB 'Open' 'StandardButton'; $b.Tag = $t.TenantId; $b.VerticalAlignment = 'Center'; $b.HorizontalAlignment = 'Left'; $b.ToolTip = 'Sign in to this tenant'
+            $b.Add_Click({ $id = [string]$this.Tag; $sv = @($script:Settings.Tenants | Where-Object { "$($_.TenantId)" -eq $id })[0]; Switch-Tenant $id $(if ($sv) { "$($sv.ClientId)" } else { '' }) })
+            [Windows.Controls.Grid]::SetColumn($b, 9); [Windows.Controls.Grid]::SetRow($b, $ri); [void]$grid.Children.Add($b)
+        }
+        $ri++
+    }
+    $card = New-ChartCard 'All tenants' 'Worst health first. Open a tenant to refresh it.' $grid
+    $card.Margin = (New-Thickness 0 4 0 16); [void]$body.Children.Add($card)
+
+    $names = @($ts | ForEach-Object { $_.Name })
+    # compare
+    $script:PfA = New-Combo $names 0 260; $script:PfB = New-Combo $names $(if ($ts.Count -gt 1) { 1 } else { 0 }) 260
+    $script:PfCompareHost = [Windows.Controls.ContentControl]::new(); $script:PfCompareHost.Focusable = $false; $script:PfCompareHost.Margin = (New-Thickness 0 12 0 0)
+    $csp = [Windows.Controls.StackPanel]::new()
+    $pick = [Windows.Controls.WrapPanel]::new(); [void]$pick.Children.Add($script:PfA); $vs = New-Text 'compared with' 13 'TextSecondary'; $vs.VerticalAlignment = 'Center'; $vs.Margin = (New-Thickness 0 4 12 0); [void]$pick.Children.Add($vs); [void]$pick.Children.Add($script:PfB)
+    [void]$csp.Children.Add($pick); [void]$csp.Children.Add($script:PfCompareHost)
+    $script:PfA.Add_SelectionChanged({ Update-PortfolioCompare }); $script:PfB.Add_SelectionChanged({ Update-PortfolioCompare })
+    $cc = New-ChartCard 'Compare two tenants' 'Side by side on every headline measure' $csp; $cc.Margin = (New-Thickness 0 0 0 16); [void]$body.Children.Add($cc)
+    # drift
+    $script:PfBase = New-Combo $names 0 260
+    $script:PfDriftHost = [Windows.Controls.ContentControl]::new(); $script:PfDriftHost.Focusable = $false; $script:PfDriftHost.Margin = (New-Thickness 0 12 0 0)
+    $dsp = [Windows.Controls.StackPanel]::new(); [void]$dsp.Children.Add((New-LabeledControl 'Baseline (your best-run tenant)' $script:PfBase)); [void]$dsp.Children.Add($script:PfDriftHost)
+    $script:PfBase.Add_SelectionChanged({ Update-PortfolioDrift })
+    $dc = New-ChartCard 'Baseline drift' 'Where the other tenants fall short of your baseline' $dsp; [void]$body.Children.Add($dc)
+    Update-PortfolioCompare; Update-PortfolioDrift
+    $shell.Root
+}
+# ---- Insights: analysis built from the data AEV already collected -----------------------------------
+function Get-CaGapRows {
+    $all = @(Get-AnyRows $script:Model 'CaPolicies')
+    if (-not $all.Count) { return @() }
+    $on = @($all | Where-Object { "$($_.State)" -eq 'On' })
+    $mfaAll = @($on | Where-Object { $_._AllUsers -and $_._Mfa })
+    $rows = New-Object System.Collections.Generic.List[object]
+    $add = { param($Control, $Ok, $PassText, $GapText, [string]$GapKind = 'Gap') $rows.Add([pscustomobject]@{ Control = $Control; Result = $(if ($Ok) { 'Pass' } else { $GapKind }); Detail = $(if ($Ok) { $PassText } else { $GapText }) }) }
+    & $add 'Require MFA for all users' ($mfaAll.Count -gt 0) "Enforced by: $($mfaAll[0].Policy)" 'No enabled policy requires MFA for all users. Create one from the "Require multifactor authentication for all users" template.'
+    $leg = @($on | Where-Object { $_._Block -and $_._Legacy })
+    & $add 'Block legacy authentication' ($leg.Count -gt 0) "Enforced by: $($leg[0].Policy)" 'Legacy protocols (IMAP, POP, SMTP AUTH, EAS) bypass MFA. Add a policy that blocks "Other clients" and Exchange ActiveSync.'
+    $adm = @($on | Where-Object { $_._Mfa -and "$($_.Users)" -match ', [1-9]\d* roles' })
+    & $add 'Require MFA for administrators' ($adm.Count -gt 0 -or $mfaAll.Count -gt 0) "Covered by: $(@($adm + $mfaAll)[0].Policy)" 'No policy targets directory roles with MFA.'
+    $str = @($on | Where-Object { "$($_.Grant)" -match 'Auth strength' })
+    & $add 'Phishing-resistant MFA for administrators' ($str.Count -gt 0) "Authentication strength used in: $($str[0].Policy)" 'No policy uses an authentication strength. Require phishing-resistant MFA (passkeys, FIDO2, Windows Hello) for admin roles.' 'Review'
+    $dev = @($on | Where-Object { "$($_.Grant)" -match 'compliantDevice|domainJoinedDevice' })
+    & $add 'Require a compliant or hybrid-joined device' ($dev.Count -gt 0) "Enforced by: $($dev[0].Policy)" 'No policy requires a managed device, so company data can be reached from any PC or phone.'
+    $gst = @($on | Where-Object { $_._Mfa -and "$($_.Users)" -match 'Guests' })
+    & $add 'Require MFA for guests' ($gst.Count -gt 0 -or $mfaAll.Count -gt 0) "Covered by: $(@($gst + $mfaAll)[0].Policy)" 'Guests are not required to use MFA.'
+    $ses = @($on | Where-Object { "$($_.Session)" -match 'requency|ersistent' })
+    & $add 'Limit session lifetime' ($ses.Count -gt 0) "Session controls in: $($ses[0].Policy)" 'No policy sets sign-in frequency or blocks persistent browser sessions. Consider it for admins and unmanaged devices.' 'Review'
+    $ro = @($all | Where-Object { "$($_.State)" -eq 'Report-only' })
+    & $add 'No policies stuck in report-only' ($ro.Count -eq 0) 'Every policy is either on or off.' "$($ro.Count) policy(ies) are report-only and enforce nothing: $((@($ro | Select-Object -First 4 | ForEach-Object { $_.Policy })) -join '; ')" 'Review'
+    $ex = @($on | Where-Object { [double]"0$($_.Exclusions)" -ge 3 })
+    & $add 'Exclusions kept small' ($ex.Count -eq 0) 'No enabled policy has more than two exclusions.' "$($ex.Count) policy(ies) have 3 or more exclusions. Check each excluded account still needs it: $((@($ex | Select-Object -First 4 | ForEach-Object { $_.Policy })) -join '; ')" 'Review'
+    $rows.ToArray()
+}
+function Get-AttackPaths {
+    $paths = New-Object System.Collections.Generic.List[object]
+    $roles = @(Get-AnyRows $script:Model 'PrivilegedRoles' | Where-Object { $_.Privileged })
+    $risky = @{}; foreach ($r in (Get-AnyRows $script:Model 'RiskyUsers')) { if ("$($r.UPN)") { $risky["$($r.UPN)".ToLower()] = "$(Get-RowValue $r 'RiskLevel')" } }
+    $legacy = @{}; foreach ($r in (Get-AnyRows $script:Model 'LegacySignIns')) { if ("$($r.UPN)") { $legacy["$($r.UPN)".ToLower()] = "$(Get-RowValue $r 'Protocol')" } }
+    $seen = @{}
+    foreach ($g in ($roles | Group-Object UpnOrAppId)) {
+        $first = $g.Group[0]; $who = "$($first.Principal)"; $key = "$($g.Name)".ToLower()
+        $roleTxt = (@($g.Group | Select-Object -ExpandProperty Role -Unique | Select-Object -First 2) -join ', ')
+        $isUser = "$($first.PrincipalType)" -notmatch 'Service|App|Group'
+        if ($isUser -and $first.MfaRegistered -eq $false -and -not $seen["mfa$key"]) { $seen["mfa$key"] = 1; $paths.Add([pscustomobject]@{ Sev = 0; Steps = @($who, 'No MFA registered', $roleTxt, 'One stolen password gives full control'); Fix = 'Register MFA for this admin today, then require phishing-resistant MFA for admin roles.' }) }
+        if ($risky.ContainsKey($key)) { $paths.Add([pscustomobject]@{ Sev = 0; Steps = @($who, "Flagged risky ($($risky[$key]))", $roleTxt, 'A possibly compromised account holds admin rights'); Fix = 'Investigate the risk in Entra ID Protection, reset credentials and revoke sessions.' }) }
+        if ($legacy.ContainsKey($key)) { $paths.Add([pscustomobject]@{ Sev = 1; Steps = @($who, "Signs in with $($legacy[$key])", 'MFA bypassed', $roleTxt); Fix = 'Stop this admin using legacy protocols and block legacy authentication with Conditional Access.' }) }
+        if (-not $isUser -and "$($first.PrincipalType)" -match 'Service|App') { $paths.Add([pscustomobject]@{ Sev = 1; Steps = @("App: $who", 'Secret or certificate is the only protection', $roleTxt, 'Anyone holding the secret is an admin'); Fix = 'Check this app still needs the role, keep its credentials short-lived, and prefer a managed identity.' }) }
+    }
+    $fwd = @(Get-AnyRows $script:Model 'Forwarding')
+    if ($fwd.Count) { $paths.Add([pscustomobject]@{ Sev = 1; Steps = @("$($fwd.Count) mailbox(es)", 'Auto-forward to external addresses', 'Mail leaves the organisation unseen', 'Classic sign of a compromised mailbox'); Fix = 'Review each rule on the Collaboration page and block automatic external forwarding in Exchange.' }) }
+    @($paths | Sort-Object Sev | Select-Object -First 10)
+}
+function Get-HygieneRows {
+    $users = @(Get-AnyRows $script:Model 'Users' | Where-Object { $_.Enabled -and "$($_.Type)" -ne 'Guest' })
+    if (-not $users.Count) { return @() }
+    $noCa = @{}; foreach ($r in (Get-AnyRows $script:Model 'CaCoverage')) { if ("$($r.UPN)") { $noCa["$($r.UPN)".ToLower()] = 1 } }
+    $noMfa = @{}
+    foreach ($r in (Get-AnyRows $script:Model 'MfaUsers')) {
+        $p = @($r.PSObject.Properties | Where-Object { $_.Name -match '^(Mfa)?Registered$|^MfaRegistered$' })[0]
+        if ($p -and "$($r.UPN)" -and ($p.Value -eq $false -or "$($p.Value)" -eq 'No')) { $noMfa["$($r.UPN)".ToLower()] = 1 }
+    }
+    $risky = @{}; foreach ($r in (Get-AnyRows $script:Model 'RiskyUsers')) { if ("$($r.UPN)") { $risky["$($r.UPN)".ToLower()] = 1 } }
+    $priv = @{}; foreach ($r in (Get-AnyRows $script:Model 'PrivilegedRoles' | Where-Object { $_.Privileged })) { if ("$($r.UpnOrAppId)") { $priv["$($r.UpnOrAppId)".ToLower()] = 1 } }
+    $inactive = 90; try { $inactive = [int](Get-AevSetting 'InactiveDays') } catch { }
+    foreach ($u in $users) {
+        $k = "$($u.UPN)".ToLower(); $score = 100; $issues = @()
+        if ($noMfa.ContainsKey($k)) { $score -= 35; $issues += 'No MFA registered' }
+        if ($noCa.ContainsKey($k)) { $score -= 20; $issues += 'Not covered by an MFA policy' }
+        if ($null -ne $u.DaysSinceSignIn -and "$($u.DaysSinceSignIn)" -ne '' -and [double]$u.DaysSinceSignIn -ge $inactive) { $score -= 20; $issues += "Inactive $($u.DaysSinceSignIn) days" }
+        elseif (($null -eq $u.DaysSinceSignIn -or "$($u.DaysSinceSignIn)" -eq '') -and $u._SignInKnown -and [double]"0$($u._AgeDays)" -gt 30) { $score -= 10; $issues += 'Never signed in' }
+        if ($risky.ContainsKey($k)) { $score -= 25; $issues += 'Flagged risky' }
+        if ($priv.ContainsKey($k) -and $issues.Count) { $score -= 15; $issues += 'Holds a privileged role' }
+        [pscustomobject]@{ Name = "$($u.Name)"; UPN = "$($u.UPN)"; Score = [math]::Max(0, $score); Band = $(if ($score -ge 80) { 'Healthy' } elseif ($score -ge 50) { 'Needs attention' } else { 'At risk' }); Issues = ($issues -join ', ') }
+    }
+}
+function Get-LicenceOptimiser {
+    $prices = $null; try { $prices = Get-AevPrices } catch { }
+    foreach ($l in (Get-AnyRows $script:Model 'Licences' | Where-Object { $_._Paid })) {
+        $reclaim = [int]"0$($l.OnDisabledUsers)" + [int]"0$($l.InactiveAssigned)"
+        $spare = [math]::Max(0, [int]"0$($l.Available)")
+        if (($reclaim + $spare) -le 0) { continue }
+        $price = $null
+        try { if ($prices -is [System.Collections.IDictionary]) { $price = $prices["$($l.SkuPartNumber)"] } elseif ($prices) { $price = Get-RowValue $prices "$($l.SkuPartNumber)" } } catch { }
+        $monthly = if ($null -ne $price) { [math]::Round(($reclaim + $spare) * [double]$price) } else { $null }
+        $advice = @()
+        if ($reclaim) { $advice += "Remove from $reclaim disabled or inactive account(s)" }
+        if ($spare) { $advice += "Drop $spare unassigned at renewal" }
+        [pscustomobject]@{ Licence = "$($l.Licence)"; ReclaimNow = $reclaim; Unassigned = $spare; Monthly = $(if ($null -ne $monthly) { '{0}{1:N0}' -f $script:Model.Currency, $monthly } else { 'add a price' }); Annual = $(if ($null -ne $monthly) { '{0}{1:N0}' -f $script:Model.Currency, ($monthly * 12) } else { '-' }); Advice = ($advice -join '; '); _Monthly = [double]"0$monthly" }
+    }
+}
+function Get-CostAnomalies {
+    $months = @(Get-AnyRows $script:Model 'AzCostMonths' | Where-Object { $_.Month -and $null -ne $_.Cost } | Sort-Object Month)
+    $out = @()
+    for ($i = 1; $i -lt $months.Count; $i++) {
+        $prev = [double]$months[$i - 1].Cost; $cur = [double]$months[$i].Cost
+        if ($prev -le 0) { continue }
+        $pct = [math]::Round(100 * ($cur - $prev) / $prev, 1)
+        $out += [pscustomobject]@{ Month = "$($months[$i].Month)"; Cost = ('{0}{1:N0}' -f $script:Model.Currency, $cur); Change = ('{0}{1}%' -f $(if ($pct -gt 0) { '+' } else { '' }), $pct); Verdict = $(if ($pct -ge 15) { 'High' } elseif ($pct -ge 8) { 'Medium' } else { 'Info' }); _Pct = $pct }
+    }
+    $out
+}
+$CountryGeo = @{
+    GB = @('United Kingdom', 54, -2); IE = @('Ireland', 53, -8); US = @('United States', 39, -98); CA = @('Canada', 56, -106); FR = @('France', 46, 2); DE = @('Germany', 51, 10); ES = @('Spain', 40, -4)
+    IT = @('Italy', 42, 12); NL = @('Netherlands', 52, 5); BE = @('Belgium', 50.5, 4.5); CH = @('Switzerland', 47, 8); SE = @('Sweden', 62, 15); NO = @('Norway', 62, 10); DK = @('Denmark', 56, 10)
+    PL = @('Poland', 52, 19); PT = @('Portugal', 39.5, -8); GR = @('Greece', 39, 22); TR = @('Turkey', 39, 35); RU = @('Russia', 60, 90); UA = @('Ukraine', 49, 32); RO = @('Romania', 46, 25)
+    AE = @('United Arab Emirates', 24, 54); SA = @('Saudi Arabia', 24, 45); IL = @('Israel', 31, 35); EG = @('Egypt', 27, 30); NG = @('Nigeria', 9, 8); ZA = @('South Africa', -29, 24); KE = @('Kenya', 0, 38)
+    IN = @('India', 21, 78); PK = @('Pakistan', 30, 70); CN = @('China', 35, 103); HK = @('Hong Kong', 22.3, 114.2); SG = @('Singapore', 1.3, 103.8); JP = @('Japan', 36, 138); KR = @('South Korea', 36, 128)
+    TH = @('Thailand', 15, 101); VN = @('Vietnam', 16, 107); MY = @('Malaysia', 4, 102); ID = @('Indonesia', -2, 118); PH = @('Philippines', 13, 122); AU = @('Australia', -25, 134); NZ = @('New Zealand', -41, 174)
+    BR = @('Brazil', -10, -52); MX = @('Mexico', 23, -102); AR = @('Argentina', -34, -64); CL = @('Chile', -33, -71); CO = @('Colombia', 4, -73); IR = @('Iran', 32, 53); KP = @('North Korea', 40, 127)
+}
+function New-SignInMap {
+    $rows = @(Get-AnyRows $script:Model 'SignInCountries')
+    if (-not $rows.Count) { return (New-Text 'No sign-in data. This needs Entra ID P1 and permission to read sign-in logs.' 13 'TextSecondary' -Wrap) }
+    $W = 860.0; $H = 400.0
+    $cv = [Windows.Controls.Canvas]::new(); $cv.Width = $W; $cv.Height = $H; $cv.ClipToBounds = $true
+    for ($lon = -150; $lon -le 150; $lon += 30) { $ln = [Windows.Shapes.Line]::new(); $ln.X1 = ($lon + 180) / 360 * $W; $ln.X2 = $ln.X1; $ln.Y1 = 0; $ln.Y2 = $H; $ln.StrokeThickness = 1; $ln.Opacity = 0.5; Set-Res $ln ([Windows.Shapes.Shape]::StrokeProperty) 'CardBorder'; [void]$cv.Children.Add($ln) }
+    for ($lat = -60; $lat -le 60; $lat += 30) { $ln = [Windows.Shapes.Line]::new(); $ln.Y1 = (90 - $lat) / 180 * $H; $ln.Y2 = $ln.Y1; $ln.X1 = 0; $ln.X2 = $W; $ln.StrokeThickness = $(if ($lat -eq 0) { 1.5 } else { 1 }); $ln.Opacity = 0.5; Set-Res $ln ([Windows.Shapes.Shape]::StrokeProperty) 'CardBorder'; [void]$cv.Children.Add($ln) }
+    $byName = @{}; foreach ($k in $CountryGeo.Keys) { $byName[$CountryGeo[$k][0].ToLower()] = $CountryGeo[$k] }
+    $max = [math]::Max(1, (@($rows | ForEach-Object { [double]"0$($_.SignIns)" }) | Measure-Object -Maximum).Maximum)
+    $unplaced = @()
+    foreach ($r in ($rows | Sort-Object { [double]"0$($_.SignIns)" } -Descending)) {
+        $c = "$($r.Country)".Trim(); $geo = $null
+        if ($CountryGeo.ContainsKey($c.ToUpper())) { $geo = $CountryGeo[$c.ToUpper()] } elseif ($byName.ContainsKey($c.ToLower())) { $geo = $byName[$c.ToLower()] }
+        if (-not $geo) { $unplaced += "$c ($($r.SignIns))"; continue }
+        $failPct = [double]"0$($r.FailedPercent)"
+        $size = 14 + 46 * [math]::Sqrt([double]"0$($r.SignIns)" / $max)
+        $x = ($geo[2] + 180) / 360 * $W; $y = (90 - $geo[1]) / 180 * $H
+        $dot = [Windows.Shapes.Ellipse]::new(); $dot.Width = $size; $dot.Height = $size; $dot.Opacity = 0.78; $dot.StrokeThickness = 2
+        $kind = if ($failPct -ge 50) { 'Bad' } elseif ($failPct -ge 15) { 'Warn' } else { 'Accent' }
+        Set-Res $dot ([Windows.Shapes.Shape]::FillProperty) $kind; Set-Res $dot ([Windows.Shapes.Shape]::StrokeProperty) 'CardBg'
+        $dot.ToolTip = "$($geo[0]): $($r.SignIns) sign-ins, $($r.Failed) failed ($failPct%), $($r.Users) user(s)"
+        Set-CanvasPos $dot ($x - $size / 2) ($y - $size / 2); [void]$cv.Children.Add($dot)
+        $lb = New-Text "$($geo[0])" 11 'TextSecondary' 'SemiBold'; Set-CanvasPos $lb ($x + $size / 2 + 3) ($y - 8); [void]$cv.Children.Add($lb)
+        try { Add-GrowOnLoad $dot 'Pop' } catch { }
+    }
+    $sp = [Windows.Controls.StackPanel]::new()
+    $vb = [Windows.Controls.Viewbox]::new(); $vb.Stretch = 'Uniform'; $vb.MaxHeight = 420; $vb.Child = $cv; [void]$sp.Children.Add($vb)
+    [void]$sp.Children.Add((New-Text ("Bubble size shows sign-in volume over the last 7 days. Amber means 15% or more failed, red means half or more. Hover for numbers." + $(if ($unplaced.Count) { " Not plotted: $($unplaced -join ', ')." } else { '' })) 12 'TextTertiary' -Wrap))
+    $sp
+}
+function New-PathChain {
+    param($Path)
+    $wp = [Windows.Controls.WrapPanel]::new(); $wp.Margin = (New-Thickness 0 0 0 2)
+    $n = @($Path.Steps).Count
+    for ($i = 0; $i -lt $n; $i++) {
+        $kind = if ($i -eq $n - 1) { $(if ($Path.Sev -eq 0) { 'Bad' } else { 'Warn' }) } elseif ($i -eq 0) { 'Info' } else { 'Neutral' }
+        $p = New-StatusPill "$($Path.Steps[$i])" $kind; $p.Margin = (New-Thickness 0 0 0 4); [void]$wp.Children.Add($p)
+        if ($i -lt $n - 1) { $a = New-Glyph 0xE72A 11 'TextTertiary'; $a.Margin = (New-Thickness 8 0 8 4); [void]$wp.Children.Add($a) }
+    }
+    $sp = [Windows.Controls.StackPanel]::new(); $sp.Margin = (New-Thickness 0 0 0 12)
+    [void]$sp.Children.Add($wp); [void]$sp.Children.Add((New-Text "Fix: $($Path.Fix)" 12.5 'TextSecondary' -Wrap))
+    $sp
+}
+function Export-CredentialReport {
+    try {
+        $dlg = [Microsoft.Win32.SaveFileDialog]::new(); $dlg.Filter = 'Web page (*.html)|*.html'
+        $dlg.FileName = ('AEV-expiring-credentials-{0}-{1}.html' -f (Get-SafeFileName $script:Model.TenantName), (Get-Date -Format 'yyyyMMdd'))
+        if (-not $dlg.ShowDialog($Window)) { return }
+        [IO.File]::WriteAllText($dlg.FileName, (Add-AevBranding (ConvertTo-CredentialReportHtml $script:Model)), ([Text.UTF8Encoding]::new($false)))
+        Show-Toast 'Credentials report saved' 'Good' 'Open' $dlg.FileName
+    } catch { Show-Error $_ }
+}
+function New-InsightsPage {
+    $shell = New-PageShell 'Insights' 'What an auditor or an attacker would notice first'
+    $body = $shell.Body
+    $add = { param($Card) $Card.Margin = (New-Thickness 0 0 0 16); [void]$body.Children.Add($Card) }
+    $safe = { param([string]$Title, [scriptblock]$Build) try { & $Build } catch { Write-AevLog "Insights '$Title': $($_.Exception.Message) $(Get-ErrorDetail $_)"; & $add (New-ChartCard $Title 'Could not be worked out from this data' (New-Text "$($_.Exception.Message)" 12.5 'TextSecondary' -Wrap)) } }
+
+    & $safe 'Attack paths' {
+        $paths = @(Get-AttackPaths)
+        $sp = [Windows.Controls.StackPanel]::new()
+        if ($paths.Count) { foreach ($p in $paths) { [void]$sp.Children.Add((New-PathChain $p)) } } else { [void]$sp.Children.Add((New-Text 'No risky combinations found: every privileged account has MFA, none are flagged risky and none use legacy sign-in.' 13 'Good' -Wrap)) }
+        & $add (New-ChartCard 'Attack paths' 'Weaknesses that combine into a route to admin rights or data loss' $sp 'Identity' 'Identity')
+    }
+    & $safe 'Conditional Access gap analysis' {
+        $gaps = @(Get-CaGapRows)
+        $c = if ($gaps.Count) { New-MiniTable $gaps @('Result', 'Control', 'Detail') 20 @{} @(0.6, 1.5, 2.6) } else { New-Text 'No Conditional Access policies were returned. This needs Entra ID P1 and permission to read policies.' 13 'TextSecondary' -Wrap }
+        if ($gaps.Count) { $c.ColumnDefinitions[0].Width = [Windows.GridLength]::new(0.5, 'Star'); $c.ColumnDefinitions[1].Width = [Windows.GridLength]::new(1.4, 'Star'); $c.ColumnDefinitions[2].Width = [Windows.GridLength]::new(3, 'Star') }
+        $pass = @($gaps | Where-Object { $_.Result -eq 'Pass' }).Count
+        & $add (New-ChartCard 'Conditional Access gap analysis' $(if ($gaps.Count) { "$pass of $($gaps.Count) recommended controls are in place" } else { 'Measured against Microsoft''s recommended policy templates' }) $c 'Policies' 'Identity')
+    }
+    & $safe 'Identity hygiene' {
+        $hy = @(Get-HygieneRows)
+        if ($hy.Count) {
+            $avg = [math]::Round(($hy | Measure-Object Score -Average).Average)
+            $sp = [Windows.Controls.StackPanel]::new()
+            $st = [Windows.Controls.WrapPanel]::new()
+            [void]$st.Children.Add((New-StatCard 'Average score' "$avg" 'out of 100' $(if ($avg -ge 85) { 'Good' } elseif ($avg -ge 65) { 'Warn' } else { 'Bad' })))
+            foreach ($band in @(@('Healthy', 'Good'), @('Needs attention', 'Warn'), @('At risk', 'Bad'))) { [void]$st.Children.Add((New-StatCard $band[0] "$(@($hy | Where-Object { $_.Band -eq $band[0] }).Count)" 'enabled members' $band[1])) }
+            [void]$sp.Children.Add($st)
+            $worst = @($hy | Where-Object { $_.Score -lt 80 } | Sort-Object Score | Select-Object -First 12)
+            if ($worst.Count) { [void]$sp.Children.Add((New-MiniTable $worst @('Band', 'Name', 'Score', 'Issues') 12 @{} @(1.2, 1.4, 0.5, 2.4))) }
+            & $add (New-ChartCard 'Identity hygiene score' 'Every enabled member scored on MFA, policy coverage, activity and risk. Lowest first.' $sp 'Users' 'Users')
+        }
+    }
+    & $safe 'Licence optimiser' {
+        $lo = @(Get-LicenceOptimiser | Sort-Object _Monthly -Descending)
+        $total = ($lo | Measure-Object _Monthly -Sum).Sum
+        $c = if ($lo.Count) { New-MiniTable $lo @('Licence', 'ReclaimNow', 'Unassigned', 'Monthly', 'Annual', 'Advice') 15 @{ ReclaimNow = 'Reclaim'; Unassigned = 'Spare'; Monthly = 'A month'; Annual = 'A year' } @(1.6, 0.7, 0.6, 0.8, 0.8, 3) } else { New-Text 'Every paid licence is assigned to an active account. Nothing to reclaim.' 13 'Good' }
+        & $add (New-ChartCard 'Licence optimiser' $(if ($total) { 'Up to {0}{1:N0} a month ({0}{2:N0} a year) if you act on all of this' -f $script:Model.Currency, $total, ($total * 12) } else { 'Licences on disabled or inactive accounts, and seats nobody is using' }) $c 'Licences' 'Licences')
+    }
+    & $safe 'Azure cost anomalies' {
+        $ca = @(Get-CostAnomalies)
+        if ($ca.Count) {
+            $flag = @($ca | Where-Object { $_._Pct -ge 8 })
+            & $add (New-ChartCard 'Azure cost anomalies' $(if ($flag.Count) { "$($flag.Count) month(s) rose by 8% or more" } else { 'Spend is steady month to month' }) (New-MiniTable @($ca | Sort-Object Month -Descending) @('Verdict', 'Month', 'Cost', 'Change') 8 @{ Verdict = 'Flag' }) 'Azure' 'Azure')
+        }
+        else { & $add (New-ChartCard 'Azure cost anomalies' 'Month-on-month jumps in Azure spend' (New-Text 'Connect Azure on the Azure page to see this.' 13 'TextSecondary')) }
+    }
+    & $safe 'Sign-in map' { & $add (New-ChartCard 'Where sign-ins come from' 'Last 7 days, by country' (New-SignInMap) 'Sign-ins' 'Security') }
+    & $safe 'Expiring credentials' {
+        $cr = @(Get-CredentialItems $script:Model)
+        $sp = [Windows.Controls.StackPanel]::new()
+        $b = New-ButtonWithIcon 0xE896 'Save as a report' 'StandardButton'; $b.HorizontalAlignment = 'Left'; $b.Margin = (New-Thickness 0 0 0 10); $b.Add_Click({ Export-CredentialReport }); [void]$sp.Children.Add($b)
+        [void]$sp.Children.Add((New-MiniTable $cr @('Status', 'Source', 'Name', 'Expires', 'DaysLeft') 12 @{ DaysLeft = 'Days left' }))
+        [void]$sp.Children.Add((New-Text 'To email only this report on a schedule: AEV.ps1 -Report -Only Credentials -MailTo you@yourcompany.com' 12 'TextTertiary' -Wrap))
+        & $add (New-ChartCard 'Expiring secrets and certificates' "$($cr.Count) need attention across app registrations, SAML and Key Vault" $sp 'Apps' 'Apps & SSO')
+    }
+    # Admin tools
+    $tools = [Windows.Controls.WrapPanel]::new()
+    foreach ($t in @(
+            @(0xE9D9, 'Check my setup', { Show-SetupCheck }), @(0xE789, 'Alert channels', { Show-AlertChannelsDialog }), @(0xE790, 'Report branding', { Show-BrandDialog }),
+            @(0xE8D7, 'Read-only app registration', { Show-AppRegDialog }), @(0xE753, 'Run in Azure', { Show-CloudRunnerDialog }), @(0xE7F4, 'Wallboard settings', { Show-TvSettingsDialog }))) {
+        $b = New-ButtonWithIcon $t[0] $t[1] 'StandardButton'; $b.Margin = (New-Thickness 0 0 8 8); $b.Tag = $t[2]; $b.Add_Click({ try { & $this.Tag } catch { Show-Error $_ } }); [void]$tools.Children.Add($b)
+    }
+    & $add (New-ChartCard 'Admin tools' 'Set-up helpers. All of these are also in the command palette (Ctrl+K).' $tools)
+    $shell.Root
+}
+
+# ---- Dashboards: time range, Trends board, custom boards, HTML sharing ------------------------------
+function Get-DSeriesRaw { param([string]$Metric) @($script:Model.History | ForEach-Object { if ($_.Metrics -and $null -ne $_.Metrics.$Metric) { [pscustomobject]@{ Date = $_.Date; Label = $_.Date.ToString('d MMM'); Value = [double]$_.Metrics.$Metric } } }) }
+function Get-DSeries {
+    # Replaces the v1.2 helper: honours the time range chosen on the Dashboards page.
+    param([string]$Metric)
+    $all = @(Get-DSeriesRaw $Metric)
+    $days = 0; try { $days = [int]$script:Settings.DashRange } catch { }
+    if ($days -gt 0 -and $all.Count) {
+        $from = (Get-Date).AddDays(-$days)
+        $cut = @($all | Where-Object { $_.Date -ge $from })
+        if ($cut.Count -ge 2) { return $cut }
+    }
+    $all
+}
+$DashBoards['Trends'] = @{ Glyph = 0xE9D2; Sub = 'How the estate is moving over time'; Widgets = {
+        @(
+            @(0, 0, 2, 1, 'Health score', 'Overview', { New-DashLine (Get-DSeries 'HealthScore') '' 2 1 'Accent' }, 'Accent'),
+            @(2, 0, 2, 1, 'Secure Score %', 'Security', { New-DashLine (Get-DSeries 'SecureScorePct') '%' 2 1 'Chart1' }, 'Chart1'),
+            @(0, 1, 2, 1, 'MFA policy coverage %', 'Identity', { New-DashLine (Get-DSeries 'CaMfaCoveragePct') '%' 2 1 'Chart3' }, 'Chart3'),
+            @(2, 1, 2, 1, 'Device compliance %', 'Devices', { New-DashLine (Get-DSeries 'DeviceCompliancePct') '%' 2 1 'Chart5' }, 'Chart5'),
+            @(0, 2, 2, 1, 'Priority findings', 'Actions', { New-DashLine (Get-DSeries 'PriorityFindings') '' 2 1 'Bad' }, 'Bad'),
+            @(2, 2, 2, 1, 'Monthly licence waste', 'Licences', { New-DashLine (Get-DSeries 'MonthlyWaste') '' 2 1 'Chart7' }, 'Chart7')
+        ) } }
+$script:BuiltInBoards = @($DashBoards.Keys)
+function Get-WidgetCatalogue {
+    $cat = [ordered]@{}
+    foreach ($bn in $script:BuiltInBoards) {
+        try { foreach ($w in @(& $DashBoards[$bn].Widgets)) { $cat["$bn | $($w[4])"] = $w } } catch { }
+    }
+    $cat
+}
+function Get-CustomBoardWidgets {
+    param([string]$Name)
+    $def = @($script:Settings.CustomBoards | Where-Object { "$($_.Name)" -eq $Name })[0]
+    if (-not $def) { return @() }
+    $cat = Get-WidgetCatalogue
+    $used = New-Object 'bool[,]' 4, 3
+    $out = @()
+    foreach ($id in @($def.Items)) {
+        if (-not $cat.Contains("$id")) { continue }
+        $w = @($cat["$id"]); $cs = [math]::Min(4, [int]$w[2]); $rs = [math]::Min(3, [int]$w[3]); $placed = $false
+        for ($r = 0; $r -le 3 - $rs -and -not $placed; $r++) {
+            for ($c = 0; $c -le 4 - $cs -and -not $placed; $c++) {
+                $free = $true
+                for ($rr = $r; $rr -lt $r + $rs; $rr++) { for ($cc = $c; $cc -lt $c + $cs; $cc++) { if ($used[$cc, $rr]) { $free = $false } } }
+                if ($free) {
+                    for ($rr = $r; $rr -lt $r + $rs; $rr++) { for ($cc = $c; $cc -lt $c + $cs; $cc++) { $used[$cc, $rr] = $true } }
+                    $n = @($w); $n[0] = $c; $n[1] = $r; $n[2] = $cs; $n[3] = $rs
+                    $out += , $n; $placed = $true
+                }
+            }
+        }
+    }
+    $out
+}
+function Register-CustomBoards {
+    foreach ($k in @($DashBoards.Keys)) { if ($script:BuiltInBoards -notcontains $k) { $DashBoards.Remove($k) } }
+    foreach ($b in @($script:Settings.CustomBoards)) {
+        $name = "$($b.Name)".Trim()
+        if (-not $name -or $DashBoards.Contains($name)) { continue }
+        $DashBoards[$name] = @{ Glyph = 0xE734; Sub = 'Your own board'; Custom = $true; Widgets = [scriptblock]::Create("Get-CustomBoardWidgets '" + ($name -replace "'", "''") + "'") }
+    }
+    if (-not $DashBoards.Contains($script:DashBoard)) { $script:DashBoard = 'Executive' }
+}
+Register-CustomBoards
+function Show-BoardBuilder {
+    $cat = Get-WidgetCatalogue
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'Name your board and tick the widgets you want. AEV fits them onto one screen in the order shown (a screen holds 12 single-size widgets; larger ones take more room).' 13 'TextSecondary' -Wrap))
+    $f = New-DialogField 'Board name' '' ''
+    [void]$body.Children.Add($f.Panel)
+    $sv = [Windows.Controls.ScrollViewer]::new(); $sv.MaxHeight = 300; $sv.VerticalScrollBarVisibility = 'Auto'; $sv.Margin = (New-Thickness 0 8 0 0)
+    $list = [Windows.Controls.StackPanel]::new(); $boxes = @(); $lastBoard = ''
+    foreach ($id in $cat.Keys) {
+        $bn = ($id -split ' \| ', 2)[0]
+        if ($bn -ne $lastBoard) { $h = New-Text $bn 12 'TextTertiary' 'SemiBold'; $h.Margin = (New-Thickness 0 10 0 2); [void]$list.Children.Add($h); $lastBoard = $bn }
+        $w = $cat[$id]
+        $cb = [Windows.Controls.CheckBox]::new(); $cb.Content = "$($w[4])$(if ([int]$w[2] * [int]$w[3] -gt 1) { "  ($($w[2])x$($w[3]))" })"; $cb.Tag = $id; $cb.Margin = (New-Thickness 0 5 0 0)
+        [void]$list.Children.Add($cb); $boxes += $cb
+    }
+    $sv.Content = $list; [void]$body.Children.Add($sv)
+    $script:DialogState = @{ Name = $f.Box; Boxes = $boxes }
+    Show-AevDialog 'New dashboard' $body 'Create' {
+        $name = ($script:DialogState.Name.Text.Trim() -replace '[^\w \-]', '')
+        $items = @($script:DialogState.Boxes | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+        if (-not $name) { Show-Toast 'Give the board a name.' 'Warn'; return $false }
+        if ($script:BuiltInBoards -contains $name) { Show-Toast 'That name is taken by a built-in board.' 'Warn'; return $false }
+        if (-not $items.Count) { Show-Toast 'Tick at least one widget.' 'Warn'; return $false }
+        $script:Settings.CustomBoards = @($script:Settings.CustomBoards | Where-Object { "$($_.Name)" -ne $name }) + [pscustomobject]@{ Name = $name; Items = $items }
+        Save-AevSettings; Register-CustomBoards; $script:DashBoard = $name
+        Hide-AevDialog; Update-CustomPage 'Dashboards'; Show-Toast "Board '$name' created" 'Good'
+    }
+    [void]$f.Box.Focus()
+}
+function Remove-CurrentBoard {
+    $name = $script:DashBoard
+    if ($script:BuiltInBoards -contains $name) { Show-Toast 'Built-in boards cannot be deleted. Open one of your own boards first.' 'Info'; return }
+    if ([Windows.MessageBox]::Show($Window, "Delete the board '$name'?", $AppName, 'YesNo', 'Question') -ne 'Yes') { return }
+    $script:Settings.CustomBoards = @($script:Settings.CustomBoards | Where-Object { "$($_.Name)" -ne $name })
+    Save-AevSettings; Register-CustomBoards; Update-CustomPage 'Dashboards'
+}
+function Add-DashHeaderExtras {
+    # Left to right: time range, new board, delete board, share.
+    param($Panel)
+    $ranges = @(@('All history', 0), @('Last 7 days', 7), @('Last 30 days', 30), @('Last 90 days', 90))
+    $cur = 0; try { $cur = [int]$script:Settings.DashRange } catch { }
+    $cb = New-Combo @($ranges | ForEach-Object { $_[0] }) ([math]::Max(0, [array]::IndexOf(@(0, 7, 30, 90), $cur))) 140
+    $cb.Margin = (New-Thickness 0 2 8 2); $cb.VerticalAlignment = 'Center'; $cb.ToolTip = 'Time range for trend lines and sparklines'
+    $cb.Add_SelectionChanged({ $script:Settings.DashRange = @(0, 7, 30, 90)[[math]::Max(0, $this.SelectedIndex)]; Save-AevSettings; Switch-Dashboard $script:DashBoard })
+    [void]$Panel.Children.Add($cb)
+    $mk = { param($Glyph, $Text, $Tip, $Action) $b = New-ButtonWithIcon $Glyph $Text 'SubtleButton'; $b.Margin = (New-Thickness 0 2 8 2); $b.ToolTip = $Tip; $b.Tag = $Action; $b.Add_Click({ try { & $this.Tag } catch { Show-Error $_ } }); [void]$Panel.Children.Add($b) }
+    & $mk 0xE710 'New board' 'Build your own dashboard from any of the widgets' { Show-BoardBuilder }
+    & $mk 0xE74D '' 'Delete this board (your own boards only)' { Remove-CurrentBoard }
+    & $mk 0xE72D 'Share' 'Save an interactive web page of the estate that anyone can open - no AEV needed' { Export-DashboardHtml }
+}
+function ConvertTo-DashboardHtml {
+    param($m)
+    & {
+        $enc = { param($t) [System.Net.WebUtility]::HtmlEncode("$t") }
+        $col = @{ good = '#0F7B0F'; warn = '#C27C00'; bad = '#C42B1C'; info = '#0F6CBD'; na = '#9E9E9E' }
+        $ov = $m.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
+        $tiles = (@($ov.Tiles | Where-Object { $_ }) | ForEach-Object { '<div class="t"><i style="background:{0}"></i><span>{1}</span><b>{2}</b><small>{3}</small></div>' -f $col["$($_.State)"], (& $enc $_.Title), (& $enc $_.Value), (& $enc $_.Subtitle) }) -join ''
+        $svg = {
+            param($Key, $Name, $Suffix)
+            $pts = @(Get-DSeriesRaw $Key); if ($pts.Count -lt 2) { return '' }
+            $vals = @($pts | ForEach-Object { $_.Value }); $mn = ($vals | Measure-Object -Minimum).Minimum; $mx = ($vals | Measure-Object -Maximum).Maximum; if ($mx -eq $mn) { $mx = $mn + 1 }
+            $w = 320.0; $h = 90.0; $i = 0
+            $poly = (@($vals | ForEach-Object { $x = [math]::Round($i * $w / ($vals.Count - 1), 1); $y = [math]::Round($h - 6 - ($_ - $mn) / ($mx - $mn) * ($h - 12), 1); $i++; "$x,$y" })) -join ' '
+            '<div class="c"><span>{0}</span><b>{1}{2}</b><svg viewBox="0 0 320 90" preserveAspectRatio="none"><polyline points="{3}" fill="none" stroke="#0F6CBD" stroke-width="2.5" stroke-linejoin="round"/></svg><small>{4} to {5}</small></div>' -f (& $enc $Name), $vals[-1], $Suffix, $poly, $pts[0].Label, $pts[-1].Label
+        }
+        $charts = (@(@('HealthScore', 'Health score', ''), @('SecureScorePct', 'Secure Score', '%'), @('CaMfaCoveragePct', 'MFA policy coverage', '%'), @('DeviceCompliancePct', 'Device compliance', '%'), @('PriorityFindings', 'Priority findings', ''), @('MonthlyWaste', 'Monthly licence waste', '')) | ForEach-Object { & $svg $_[0] $_[1] $_[2] }) -join ''
+        $rows = (@(Get-AllFindings) | ForEach-Object { '<tr data-s="{0}"><td><em class="{0}">{0}</em></td><td>{1}</td><td><b>{2}</b><br><small>{3}</small></td><td><small>{4}</small></td></tr>' -f "$($_.Severity)", (& $enc $_.Area), (& $enc $_.Finding), (& $enc $_.Detail), (& $enc $_._How) }) -join ''
+        $html = @"
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>$(& $enc $m.TenantName) - estate dashboard</title>
+<style>:root{--bg:#f3f3f3;--card:#fff;--fg:#1a1a1a;--mut:#666;--line:#e3e3e3}body.d{--bg:#1c1c1c;--card:#2b2b2b;--fg:#fff;--mut:#bbb;--line:#3d3d3d}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px 'Segoe UI',Arial,sans-serif}.w{max-width:1280px;margin:0 auto;padding:26px}h1{font-size:28px;margin:0}h2{font-size:17px;margin:26px 0 10px}.s{color:var(--mut);margin:4px 0 0}
+.top{display:flex;align-items:center;gap:20px}.score{margin-left:auto;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 22px}.score b{font-size:40px;display:block;line-height:1}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}.t,.c{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.t i{display:block;width:26px;height:4px;border-radius:2px;margin-bottom:8px}
+.t span,.c span{color:var(--mut);font-size:12.5px;font-weight:600;display:block}.t b,.c b{font-size:24px;display:block;margin:2px 0}small{color:var(--mut)}.g2{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}.c svg{width:100%;height:90px;display:block}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.bar input{flex:1;min-width:200px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}button{padding:7px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);cursor:pointer}button.on{background:#0F6CBD;color:#fff;border-color:#0F6CBD}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}td{padding:10px 12px;border-top:1px solid var(--line);vertical-align:top}em{font-style:normal;color:#fff;border-radius:10px;padding:2px 10px;font-size:12px}.High{background:#C42B1C}.Medium{background:#C27C00}.Low{background:#0F6CBD}.Info{background:#8a8a8a}
+.f{color:var(--mut);font-size:12px;margin-top:22px}@media print{.bar,.tg{display:none}}</style></head><body><div class="w">
+<div class="top"><div><h1>$(& $enc $m.TenantName)</h1><p class="s">Estate dashboard &middot; collected $($m.Collected.ToString('d MMMM yyyy HH:mm'))$(if ($m.IsDemo) { ' &middot; demo data' })</p></div><div class="score"><b>$($m.Health.Score)</b>health score</div><button class="tg" onclick="document.body.classList.toggle('d')">Light / dark</button></div>
+<h2>Headline numbers</h2><div class="g">$tiles</div>
+$(if ($charts) { "<h2>Trends</h2><div class=`"g2`">$charts</div>" })
+<h2>Findings</h2><div class="bar"><input id="q" placeholder="Filter findings..." oninput="f()"><button class="on" data-v="" onclick="s(this)">All</button><button data-v="High" onclick="s(this)">High ($($m.Health.High))</button><button data-v="Medium" onclick="s(this)">Medium ($($m.Health.Medium))</button><button data-v="Low" onclick="s(this)">Low</button></div>
+<table id="tb">$rows</table>
+<p class="f">Generated by AEV $AppVersion (read-only). This page is self-contained: it works offline and sends nothing anywhere. It contains security-sensitive detail, so share it carefully.</p></div>
+<script>var sv='';function s(b){sv=b.dataset.v;document.querySelectorAll('.bar button').forEach(function(x){x.classList.toggle('on',x===b)});f()}function f(){var q=document.getElementById('q').value.toLowerCase();document.querySelectorAll('#tb tr').forEach(function(r){r.style.display=((!sv||r.dataset.s===sv)&&(!q||r.textContent.toLowerCase().indexOf(q)>=0))?'':'none'})}</script></body></html>
+"@
+        Add-AevBranding $html
+    }
+}
+function Export-DashboardHtml {
+    try {
+        $dlg = [Microsoft.Win32.SaveFileDialog]::new(); $dlg.Filter = 'Web page (*.html)|*.html'
+        $dlg.FileName = ('AEV-dashboard-{0}-{1}.html' -f (Get-SafeFileName $script:Model.TenantName), (Get-Date -Format 'yyyyMMdd'))
+        if (-not $dlg.ShowDialog($Window)) { return }
+        [IO.File]::WriteAllText($dlg.FileName, (ConvertTo-DashboardHtml $script:Model), ([Text.UTF8Encoding]::new($false)))
+        Show-Toast 'Interactive dashboard saved' 'Good' 'Open' $dlg.FileName
+    } catch { Show-Error $_ }
+}
+
+# ---- Live wallboard: board selection, dark wallboard, auto-refresh ----------------------------------
+function Get-TvBoardNames {
+    $pick = @($script:Settings.TvBoards | Where-Object { $DashBoards.Contains("$_") })
+    if ($pick.Count) { $pick } else { @($DashBoards.Keys) }
+}
+function Enter-TvTheme {
+    $script:TvRestoreTheme = $null
+    try { if ($script:Settings.TvDark -and -not $script:IsDark) { $script:TvRestoreTheme = "$($script:Settings.Theme)"; $script:Settings.Theme = 'Dark'; Set-AevTheme } } catch { }
+}
+function Exit-TvTheme {
+    try { if ($null -ne $script:TvRestoreTheme) { $script:Settings.Theme = $script:TvRestoreTheme; $script:TvRestoreTheme = $null; Set-AevTheme } } catch { }
+}
+function Show-TvSettingsDialog {
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'Choose what the wallboard (F11) shows and how often AEV refreshes the data behind it.' 13 'TextSecondary' -Wrap))
+    $mins = @(0, 15, 30, 60, 120)
+    $cur = 0; try { $cur = [int]$script:Settings.AutoRefreshMin } catch { }
+    $cbR = New-Combo @('Off', 'Every 15 minutes', 'Every 30 minutes', 'Every hour', 'Every 2 hours') ([math]::Max(0, [array]::IndexOf($mins, $cur))) 220
+    [void]$body.Children.Add((New-LabeledControl 'Refresh the data automatically' $cbR))
+    $dk = [Windows.Controls.CheckBox]::new(); $dk.Content = 'Always use the dark theme on the wallboard'; $dk.IsChecked = [bool]$script:Settings.TvDark; $dk.Margin = (New-Thickness 0 4 0 8)
+    [void]$body.Children.Add($dk)
+    [void]$body.Children.Add((New-Text 'Boards to cycle (none ticked means all)' 12 'TextSecondary' 'SemiBold'))
+    $boxes = @()
+    foreach ($k in $DashBoards.Keys) { $cb = [Windows.Controls.CheckBox]::new(); $cb.Content = "$k"; $cb.Tag = "$k"; $cb.IsChecked = (@($script:Settings.TvBoards) -contains "$k"); $cb.Margin = (New-Thickness 0 5 0 0); [void]$body.Children.Add($cb); $boxes += $cb }
+    $script:DialogState = @{ Refresh = $cbR; Dark = $dk; Boxes = $boxes; Mins = $mins }
+    Show-AevDialog 'Wallboard settings' $body 'Save' {
+        $s = $script:DialogState
+        $script:Settings.AutoRefreshMin = $s.Mins[[math]::Max(0, $s.Refresh.SelectedIndex)]
+        $script:Settings.TvDark = [bool]$s.Dark.IsChecked
+        $script:Settings.TvBoards = @($s.Boxes | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
+        Save-AevSettings; Hide-AevDialog; Show-Toast 'Wallboard settings saved' 'Good'
+    }
+}
+$script:AutoRefreshTimer = [Windows.Threading.DispatcherTimer]::new()
+$script:AutoRefreshTimer.Interval = [TimeSpan]::FromMinutes(1)
+$script:AutoRefreshTimer.Add_Tick({
+        try {
+            $n = 0; try { $n = [int]$script:Settings.AutoRefreshMin } catch { }
+            if ($n -le 0 -or -not $script:Model -or $script:Busy -or $script:DemoMode) { return }
+            if ($Ui.DialogLayer.Visibility -eq 'Visible') { return }
+            if (((Get-Date) - $script:Model.Collected).TotalMinutes -ge $n) { $script:AutoRefreshed = $true; Invoke-Refresh }
+        } catch { }
+    })
+$script:AutoRefreshTimer.Start()
+
+function Invoke-AfterModel {
+    # Runs at the end of Show-Model: build the v1.4 pages and keep the wallboard current.
+    try { Save-TenantName } catch { }
+    foreach ($n in 'Actions', 'Insights', 'Portfolio') {
+        try { $script:Pages[$n] = switch ($n) { 'Actions' { New-ActionsPage } 'Insights' { New-InsightsPage } 'Portfolio' { New-PortfolioPage } } }
+        catch { Write-AevLog "Page '$n' failed: $($_.Exception.Message)`r`n$(Get-ErrorDetail $_)" }
+    }
+    try {
+        if ($script:AutoRefreshed -and $script:TvWindow) { $script:AutoRefreshed = $false; $script:TvWindow.Close(); Show-TvMode }
+        $script:AutoRefreshed = $false
+    } catch { }
+}
+# ---- Admin tools: setup check, alert channels, branding, app registration, cloud runner ---------------
+function New-CodeBox {
+    param([string]$Text, [double]$Height = 260)
+    $tb = [Windows.Controls.TextBox]::new()
+    $tb.Text = $Text; $tb.IsReadOnly = $true; $tb.AcceptsReturn = $true; $tb.TextWrapping = 'NoWrap'; $tb.Height = $Height
+    $tb.FontFamily = [Windows.Media.FontFamily]::new('Cascadia Mono, Consolas'); $tb.FontSize = 12
+    $tb.VerticalScrollBarVisibility = 'Auto'; $tb.HorizontalScrollBarVisibility = 'Auto'; $tb.Margin = (New-Thickness 0 8 0 0)
+    $tb
+}
+function Test-TcpPort {
+    param([string]$HostName, [int]$Port = 443, [int]$TimeoutMs = 3000)
+    $c = [Net.Sockets.TcpClient]::new()
+    try { $ar = $c.BeginConnect($HostName, $Port, $null, $null); if (-not $ar.AsyncWaitHandle.WaitOne($TimeoutMs)) { return $false }; $c.EndConnect($ar); return $true }
+    catch { return $false } finally { $c.Close() }
+}
+function Get-SetupChecks {
+    $rows = New-Object System.Collections.Generic.List[object]
+    $add = { param($Check, $Ok, $Detail, [string]$Fail = 'Gap') $rows.Add([pscustomobject]@{ Result = $(if ($Ok) { 'Pass' } else { $Fail }); Check = $Check; Detail = "$Detail" }) }
+    & $add 'AEV version' $true "$AppVersion ($(if ($script:IsStore) { 'Microsoft Store' } elseif ($Host.Name -like '*PS2EXE*' -or -not $PSCommandPath) { 'AEV.exe' } else { 'AEV.ps1' }))"
+    & $add 'PowerShell' ($PSVersionTable.PSVersion -ge [version]'5.1') "$($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)"
+    $pol = ''; try { $pol = "$(Get-ExecutionPolicy -Scope Process)" } catch { }
+    & $add 'Scripts allowed for AEV' ($pol -in 'Bypass', 'Unrestricted', 'RemoteSigned') "Process execution policy: $pol" 'Review'
+    $gm = @(Get-Module -ListAvailable -Name Microsoft.Graph.Authentication | Sort-Object Version -Descending)[0]
+    & $add 'Microsoft Graph module' ([bool]$gm) $(if ($gm) { "Version $($gm.Version)" } else { 'Not installed. Restart AEV and choose Yes to install it.' })
+    $am = @(Get-Module -ListAvailable -Name Az.Accounts | Sort-Object Version -Descending)[0]
+    & $add 'Az.Accounts module (Azure view)' ([bool]$am) $(if ($am) { "Version $($am.Version)" } else { 'Not installed. AEV offers to install it when you connect Azure.' }) 'Review'
+    $edge = $null; try { $edge = Get-EdgePath } catch { }
+    & $add 'Microsoft Edge (PDF export)' ([bool]$edge) $(if ($edge) { 'Found' } else { 'Not found. PDF and board exports need Edge.' }) 'Review'
+    $writable = $false; try { $probe = Join-Path $SettingsDir '.probe'; if (-not (Test-Path $SettingsDir)) { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null }; Set-Content -Path $probe -Value 'x'; Remove-Item $probe -Force; $writable = $true } catch { }
+    & $add 'Settings folder writable' $writable $SettingsDir
+    foreach ($h in @(@('login.microsoftonline.com', 'Microsoft sign-in'), @('graph.microsoft.com', 'Microsoft Graph'), @('management.azure.com', 'Azure Resource Manager'), @('api.github.com', 'Update check'))) {
+        $ok = Test-TcpPort $h[0]
+        & $add "Network: $($h[1])" $ok $(if ($ok) { "$($h[0]) reachable on 443" } else { "Cannot reach $($h[0]):443. Check your proxy or firewall." }) $(if ($h[0] -eq 'api.github.com' -or $h[0] -eq 'management.azure.com') { 'Review' } else { 'Gap' })
+    }
+    $ctx = $null; try { $ctx = Get-MgContext } catch { }
+    if ($ctx) {
+        $have = @($ctx.Scopes); $missing = @($Scopes | Where-Object { $have -notcontains $_ })
+        & $add 'Signed in' $true "$($ctx.Account) in tenant $($ctx.TenantId)"
+        & $add 'Read-only permissions granted' (-not $missing.Count) $(if ($missing.Count) { "Not granted: $($missing -join ', '). Those views show as data gaps." } else { "All $(@($Scopes).Count) read-only permissions are granted." }) 'Review'
+    }
+    else { & $add 'Signed in' $script:DemoMode $(if ($script:DemoMode) { 'Demo tenant (no sign-in)' } else { 'Not signed in yet' }) 'Review' }
+    $rows.ToArray()
+}
+function Get-DiagnosticsText {
+    param($Checks)
+    $lines = @("AEV diagnostics  $(Get-Date -Format 's')", '')
+    foreach ($c in $Checks) { $lines += ('[{0}] {1}: {2}' -f $c.Result, $c.Check, $c.Detail) }
+    $lines += @('', 'Last log lines:')
+    try { $log = Join-Path $env:LOCALAPPDATA 'AEV\aev.log'; if (Test-Path $log) { $lines += @(Get-Content -Path $log -Tail 40) } } catch { }
+    $text = $lines -join "`r`n"
+    # Redact anything that identifies the tenant or a person before it goes into a public issue.
+    $text = [regex]::Replace($text, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '<guid>')
+    $text = [regex]::Replace($text, '[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', '<user>')
+    $text = $text.Replace("$env:USERNAME", '<me>').Replace("$env:COMPUTERNAME", '<pc>')
+    $text
+}
+function Show-SetupCheck {
+    Show-Toast 'Checking your setup...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background')
+    $checks = @(Get-SetupChecks)
+    $body = [Windows.Controls.StackPanel]::new()
+    $bad = @($checks | Where-Object { $_.Result -eq 'Gap' }).Count
+    [void]$body.Children.Add((New-InfoBar $(if ($bad) { 'Bad' } else { 'Good' }) $(if ($bad) { "$bad thing(s) need fixing" } else { 'Everything AEV needs is in place' }) 'Copy the diagnostics and paste them into a GitHub issue if you need help. Tenant IDs, email addresses, your user name and PC name are removed.'))
+    $sv = [Windows.Controls.ScrollViewer]::new(); $sv.MaxHeight = 360; $sv.VerticalScrollBarVisibility = 'Auto'; $sv.Margin = (New-Thickness 0 12 0 0)
+    $t = New-MiniTable $checks @('Result', 'Check', 'Detail') 30 @{} @(0.6, 1.6, 2.6)
+    try { $t.ColumnDefinitions[0].Width = [Windows.GridLength]::new(0.5, 'Star'); $t.ColumnDefinitions[2].Width = [Windows.GridLength]::new(2.2, 'Star') } catch { }
+    $sv.Content = $t; [void]$body.Children.Add($sv)
+    $script:DialogState = @{ Checks = $checks }
+    Show-AevDialog 'Check my setup' $body 'Copy diagnostics' {
+        try { [Windows.Clipboard]::SetText((Get-DiagnosticsText $script:DialogState.Checks)); Show-Toast 'Diagnostics copied (personal details removed)' 'Good' } catch { Show-Error $_ }
+        return $false
+    } 'Close'
+}
+function Show-AlertChannelsDialog {
+    $w = $script:Settings.Webhooks
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'When a notification rule trips, AEV can also post a short alert to a channel. Paste an incoming webhook link. Alerts name the tenant and the rule (for example "New Global Administrator: Jane Doe"), so only use channels your admins can see.' 13 'TextSecondary' -Wrap))
+    $fT = New-DialogField 'Microsoft Teams (Workflows "post to a channel when a webhook request is received")' "$($w.Teams)" ''
+    $fS = New-DialogField 'Slack incoming webhook' "$($w.Slack)" ''
+    $fG = New-DialogField 'Any other system (receives JSON: title, lines, text)' "$($w.Generic)" ''
+    foreach ($f in $fT, $fS, $fG) { [void]$body.Children.Add($f.Panel) }
+    [void]$body.Children.Add((New-Text 'Saving sends a test message to each channel. Scheduled reports (-Report) post to the same channels.' 12 'TextTertiary' -Wrap))
+    $script:DialogState = @{ T = $fT.Box; S = $fS.Box; G = $fG.Box }
+    Show-AevDialog 'Alert channels' $body 'Save and test' {
+        $s = $script:DialogState
+        foreach ($b in $s.T, $s.S, $s.G) { $u = $b.Text.Trim(); if ($u -and $u -notmatch '^https://') { Show-Toast 'Webhook links must start with https://' 'Warn'; return $false } }
+        $script:Settings.Webhooks = @{ Teams = $s.T.Text.Trim(); Slack = $s.S.Text.Trim(); Generic = $s.G.Text.Trim() }
+        Save-AevSettings; Hide-AevDialog
+        $any = @($script:Settings.Webhooks.Values | Where-Object { $_ }).Count
+        if (-not $any) { Show-Toast 'Alert channels cleared' 'Info'; return }
+        $sent = @(Send-AevWebhooks 'AEV test alert' @("This channel will receive alerts for $(if ($script:Model) { $script:Model.TenantName } else { 'your tenant' }).", 'You can change the rules under Settings > Notification rules.'))
+        if ($sent.Count -eq $any) { Show-Toast "Test sent to $($sent -join ', ')" 'Good' } else { Show-Toast "Only $($sent.Count) of $any channel(s) accepted the test. See aev.log for the reason." 'Warn' }
+    }
+}
+function Show-BrandDialog {
+    $b = $script:Settings.Brand
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'Put your own name, colour and logo at the top of exported reports, board summaries and shared dashboards. Useful for MSPs and for reports that go to leadership.' 13 'TextSecondary' -Wrap))
+    $f1 = New-DialogField 'Organisation name' "$($b.Company)" ''
+    $f2 = New-DialogField 'Accent colour (hex, for example #0F6CBD)' "$($b.Colour)" ''
+    $f3 = New-DialogField 'Logo file (PNG, JPG or SVG, under 600 KB)' "$($b.LogoPath)" ''
+    foreach ($f in $f1, $f2, $f3) { [void]$body.Children.Add($f.Panel) }
+    $pick = New-ButtonWithIcon 0xE8E5 'Browse...' 'StandardButton'; $pick.HorizontalAlignment = 'Left'
+    $pick.Add_Click({ $d = [Microsoft.Win32.OpenFileDialog]::new(); $d.Filter = 'Images (*.png;*.jpg;*.jpeg;*.svg)|*.png;*.jpg;*.jpeg;*.svg'; if ($d.ShowDialog($Window)) { $script:DialogState.Logo.Text = $d.FileName } })
+    [void]$body.Children.Add($pick)
+    $script:DialogState = @{ Company = $f1.Box; Colour = $f2.Box; Logo = $f3.Box }
+    Show-AevDialog 'Report branding' $body 'Save' {
+        $s = $script:DialogState
+        $col = $s.Colour.Text.Trim()
+        if ($col -and $col -notmatch '^#[0-9a-fA-F]{6}$') { Show-Toast 'Use a six-digit hex colour such as #0F6CBD.' 'Warn'; return $false }
+        $logo = $s.Logo.Text.Trim().Trim('"')
+        if ($logo -and -not (Test-Path -LiteralPath $logo)) { Show-Toast 'That logo file was not found.' 'Warn'; return $false }
+        $script:Settings.Brand = @{ Company = $s.Company.Text.Trim(); Colour = $col; LogoPath = $logo }
+        Save-AevSettings; Hide-AevDialog; Show-Toast 'Branding saved. It appears on your next export.' 'Good'
+    }
+}
+function Show-AppRegDialog {
+    $scopeList = (@($Scopes) | ForEach-Object { "'$_'" }) -join ', '
+    $code = @"
+# Creates a single-tenant app registration for AEV with read-only delegated permissions only.
+# Run this yourself in PowerShell as an Application Administrator or Global Administrator.
+# AEV never runs it for you: AEV itself only ever reads.
+Connect-MgGraph -Scopes 'Application.ReadWrite.All' -NoWelcome
+`$graphAppId = '00000003-0000-0000-c000-000000000000'
+`$sp = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/servicePrincipals(appId='`$graphAppId')?```$select=id,oauth2PermissionScopes"
+`$want = @($scopeList)
+`$access = @(foreach (`$s in `$want) { `$m = `$sp.oauth2PermissionScopes | Where-Object { `$_.value -eq `$s }; if (`$m) { @{ id = `$m.id; type = 'Scope' } } else { Write-Warning "Scope not found: `$s" } })
+`$body = @{
+    displayName            = 'AEV (read-only)'
+    signInAudience         = 'AzureADMyOrg'
+    isFallbackPublicClient = `$true
+    publicClient           = @{ redirectUris = @('http://localhost') }
+    requiredResourceAccess = @(@{ resourceAppId = `$graphAppId; resourceAccess = `$access })
+}
+`$app = Invoke-MgGraphRequest -Method POST -Uri 'https://graph.microsoft.com/v1.0/applications' -Body (`$body | ConvertTo-Json -Depth 6) -ContentType 'application/json'
+"Created. Client ID: `$(`$app.appId)"
+"Next: in AEV open Settings, paste this Client ID and your tenant ID, then sign in and approve the consent prompt once."
+"To remove AEV's access later, delete the app registration 'AEV (read-only)' in the Entra admin centre."
+"@
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'Prefer not to consent to Microsoft''s shared Graph PowerShell app? This script creates your own app registration that can only read, and only in your tenant. You stay in control and can delete it at any time. AEV does not run it: copy it, read it, then run it yourself.' 13 'TextSecondary' -Wrap))
+    [void]$body.Children.Add((New-CodeBox $code 280))
+    $script:DialogState = @{ Text = $code }
+    Show-AevDialog 'Read-only app registration' $body 'Copy script' { try { [Windows.Clipboard]::SetText($script:DialogState.Text); Show-Toast 'Script copied' 'Good' } catch { Show-Error $_ }; return $false } 'Close'
+}
+function Show-CloudRunnerDialog {
+    $runbook = @"
+# AEV scheduled report as an Azure Automation runbook (PowerShell 5.1 or 7.2 runtime). Experimental.
+# One-off set-up:
+#   1. Create an Automation account and turn on its system-assigned managed identity.
+#   2. Add the Microsoft.Graph.Authentication module to the account (Modules > Add from gallery).
+#   3. Grant the managed identity the read-only Graph application permissions AEV needs
+#      (docs/PERMISSIONS.md lists them) and the Reader role on your subscriptions.
+#   4. Paste this runbook, publish it and link a schedule.
+`$ErrorActionPreference = 'Stop'
+`$work = Join-Path `$env:TEMP 'aev'; New-Item -ItemType Directory -Path `$work -Force | Out-Null
+`$base = 'https://github.com/cloudwithusamah/AEV/releases/latest/download'
+Invoke-WebRequest "`$base/AEV.ps1" -OutFile (Join-Path `$work 'AEV.ps1') -UseBasicParsing
+Invoke-WebRequest "`$base/SHA256SUMS.txt" -OutFile (Join-Path `$work 'SHA256SUMS.txt') -UseBasicParsing
+`$want = (Get-Content (Join-Path `$work 'SHA256SUMS.txt') | Where-Object { `$_ -match '\sAEV\.ps1\s*`$' }) -split '\s+' | Select-Object -First 1
+if (`$want -and (Get-FileHash (Join-Path `$work 'AEV.ps1') -Algorithm SHA256).Hash -ne `$want.ToUpper()) { throw 'AEV.ps1 failed its checksum.' }
+& (Join-Path `$work 'AEV.ps1') -Report -ManagedIdentity -AcceptTerms -Format Html,Board -OutputPath `$work ``
+    -MailTo 'it-team@yourcompany.com' -MailFrom 'reports@yourcompany.com'
+Get-ChildItem `$work -Filter *.html | ForEach-Object { Write-Output "Wrote `$(`$_.Name)" }
+"@
+    $body = [Windows.Controls.StackPanel]::new()
+    [void]$body.Children.Add((New-Text 'Run AEV''s scheduled report in Azure so no PC has to stay on. It signs in with the Automation account''s managed identity (no secrets to store) using the new -ManagedIdentity switch. This is experimental: test it in a non-production Automation account first.' 13 'TextSecondary' -Wrap))
+    [void]$body.Children.Add((New-CodeBox $runbook 290))
+    [void]$body.Children.Add((New-Text 'By using -AcceptTerms in a runbook you accept the AEV Terms of Use on behalf of your organisation.' 12 'TextTertiary' -Wrap))
+    $script:DialogState = @{ Text = $runbook }
+    Show-AevDialog 'Run in Azure (experimental)' $body 'Copy runbook' { try { [Windows.Clipboard]::SetText($script:DialogState.Text); Show-Toast 'Runbook copied' 'Good' } catch { Show-Error $_ }; return $false } 'Close'
+}
+
+# ---- In-app update ----------------------------------------------------------------------------------
+function Invoke-AevSelfUpdate {
+    if ($script:IsStore) { try { Start-Process 'ms-windows-store://downloadsandupdates' } catch { Show-Toast 'Open the Microsoft Store and choose Downloads to update AEV.' 'Info' }; return }
+    $msg = "AEV will close, download the latest release from GitHub, check its SHA256 checksum, install it to your profile (no admin rights) and reopen.`n`nIt uses the same installer as the one-line PowerShell install. Continue?"
+    if ([Windows.MessageBox]::Show($Window, $msg, "$AppName - update", 'YesNo', 'Question') -ne 'Yes') { return }
+    try {
+        $cmd = "Write-Host 'Waiting for AEV to close...'; try { Wait-Process -Id $PID -Timeout 30 -ErrorAction SilentlyContinue } catch { }; [Net.ServicePointManager]::SecurityProtocol = 'Tls12'; Invoke-Expression (Invoke-RestMethod 'https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1'); Start-Sleep -Seconds 4"
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ('"{0}"' -f $cmd))
+        $Window.Close()
+    } catch { Show-Error $_ }
+}
+
+# ---- Command palette: actions in Ctrl+K, alongside search ---------------------------------------------
+function Get-PaletteCommands {
+    $cmds = New-Object System.Collections.Generic.List[object]
+    $add = { param($Title, $Sub, $Run, [int]$Glyph = 0xE756) $cmds.Add([pscustomobject]@{ Title = $Title; Sub = $Sub; Command = $Run; Glyph = $Glyph }) }
+    if ($script:Model) {
+        foreach ($k in $PageIcons.Keys) { if ($script:Pages.ContainsKey($k)) { & $add "Go to $k" 'Page' ([scriptblock]::Create("Select-Page '" + ($k -replace "'", "''") + "'")) $PageIcons[$k] } }
+        & $add 'Refresh now' 'Collect the latest data (F5)' { Invoke-Refresh }
+        & $add 'Wallboard (TV mode)' 'Full-screen dashboards (F11)' { Show-TvMode }
+        & $add 'Wallboard settings' 'Auto-refresh, boards to cycle, dark wallboard' { Show-TvSettingsDialog }
+        & $add 'New dashboard' 'Build your own board from any widget' { Select-Page 'Dashboards'; Show-BoardBuilder }
+        & $add 'Share dashboard as a web page' 'Interactive HTML anyone can open' { Export-DashboardHtml }
+        & $add 'Expiring credentials report' 'Secrets and certificates only' { Export-CredentialReport }
+        & $add 'Export action tracker' 'Owners, due dates and accepted risks as CSV' { Export-ActionTracker }
+        & $add 'Export report' 'HTML, PDF, Excel or board summary' { Show-ExportMenu }
+        & $add 'Switch tenant' 'Saved tenants and sign-in' { Show-TenantMenu }
+    }
+    & $add 'Check my setup' 'Modules, permissions, network - and copy diagnostics' { Show-SetupCheck }
+    & $add 'Alert channels' 'Teams, Slack and webhooks' { Show-AlertChannelsDialog }
+    & $add 'Notification rules' 'What triggers an alert' { Show-NotifyDialog }
+    & $add 'Report branding' 'Your name, colour and logo on exports' { Show-BrandDialog }
+    & $add 'Ticket system' 'Where the Ticket button opens' { Show-TicketSettingsDialog }
+    & $add 'Read-only app registration' 'Script to create your own least-privilege app' { Show-AppRegDialog }
+    & $add 'Run in Azure' 'Azure Automation runbook for scheduled reports' { Show-CloudRunnerDialog }
+    & $add 'Schedule a report' 'Windows Task Scheduler wizard' { Show-ScheduleDialog }
+    & $add 'Update AEV' 'Install the latest release now' { Invoke-AevSelfUpdate }
+    & $add 'Check for updates' 'Ask GitHub for the latest version' { Start-UpdateCheck -Manual; Show-Toast 'Checking for updates...' 'Info' }
+    & $add 'Switch light / dark theme' 'Toggle the theme' { $Ui.BtnTheme.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)) }
+    $cmds.ToArray()
+}
+function Add-PaletteCommands {
+    # Called by Update-GlobalSearch before data results: type ">" to list every command.
+    param([string]$Query)
+    $q = $Query.TrimStart('>').Trim()
+    $listAll = $Query.StartsWith('>')
+    if (-not $listAll -and $q.Length -lt 2) { return }
+    $tokens = @($q -split '\s+' | Where-Object { $_ })
+    $n = 0
+    foreach ($c in (Get-PaletteCommands)) {
+        $hay = "$($c.Title) $($c.Sub)".ToLowerInvariant(); $ok = $true
+        foreach ($tk in $tokens) { if (-not $hay.Contains($tk)) { $ok = $false; break } }
+        if (-not $ok) { continue }
+        $item = [Windows.Controls.ListBoxItem]::new(); $item.Tag = $c
+        $g = [Windows.Controls.DockPanel]::new()
+        $ic = New-Glyph $c.Glyph 15 'Accent'; $ic.Width = 26; $ic.VerticalAlignment = 'Top'; $ic.Margin = (New-Thickness 0 2 0 0); [void]$g.Children.Add($ic)
+        $lab = New-Text 'Command' 11.5 'TextTertiary'; [Windows.Controls.DockPanel]::SetDock($lab, 'Right'); $lab.Margin = (New-Thickness 10 2 0 0); [void]$g.Children.Add($lab)
+        $sp = [Windows.Controls.StackPanel]::new(); [void]$sp.Children.Add((New-Text $c.Title 14 'TextPrimary')); [void]$sp.Children.Add((New-Text $c.Sub 12 'TextSecondary')); [void]$g.Children.Add($sp)
+        $item.Content = $g
+        [void]$Ui.SearchResults.Items.Add($item)
+        $n++; if (-not $listAll -and $n -ge 6) { break }
+    }
+    if ($Ui.SearchResults.Items.Count) { $Ui.SearchResults.SelectedIndex = 0; $Ui.SearchHint.Text = 'Enter to run. Type > to see every command.' }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -9161,6 +10633,7 @@ function Start-Collection {
 
     $cfg = @{
         Demo            = [bool]$script:DemoMode
+        Delegated       = (-not $script:DemoMode -and "$($ctx.AuthType)" -eq 'Delegated')
         Token           = $(if ($script:DemoMode) { $null } else { Get-GraphToken })
         Account         = $(if ($script:DemoMode) { 'alex.morgan@harbourline.example' } else { $ctx.Account })
         Version         = $AppVersion
@@ -9217,7 +10690,7 @@ function Invoke-SignIn {
         $params = @{ Scopes = $Scopes; NoWelcome = $true; ErrorAction = 'Stop' }
         $t = Get-AevSetting 'TenantId'; if ($t) { $params['TenantId'] = $t }
         $c = Get-AevSetting 'ClientId'; if ($c) { $params['ClientId'] = $c }
-        Connect-MgGraph @params
+        Use-AevBrowserSignIn { Connect-MgGraph @params }
         Start-Collection
     }
     catch { Set-Busy $false; Show-Error $_ }
@@ -9362,7 +10835,7 @@ $Ui.SetTheme.Add_SelectionChanged({
         }
     })
 $Ui.BtnSaveSettings.Add_Click({ try { Save-SettingsFromView } catch { Show-Error $_ } })
-$Ui.BtnEditPrices.Add_Click({ Initialize-PricesFile; Start-Process notepad.exe ('"{0}"' -f $PricesPath) })
+$Ui.BtnEditPrices.Add_Click({ Initialize-PricesFile; Start-Process notepad.exe ('"{0}"' -f (Get-AevRealPath $PricesPath)) })
 $Ui.BtnOpenHistory.Add_Click({
         if (-not (Test-Path $HistoryDir)) { New-Item -ItemType Directory -Path $HistoryDir -Force | Out-Null }
         Start-Process explorer.exe $HistoryDir
@@ -9384,8 +10857,8 @@ $Ui.BtnOpenSettingsFolder.Add_Click({
         Start-Process explorer.exe $SettingsDir
     })
 $Ui.BtnGitHub.Add_Click({ Start-Process $RepoUrl })
-$Ui.BtnAzureBlog.Add_Click({ Start-Process 'https://azureblog.co.uk' })
-$Ui.LinkAzureBlog.Add_RequestNavigate({ param($sender, $e) Start-Process $e.Uri.AbsoluteUri; $e.Handled = $true })
+$Ui.BtnAzureBlog.Add_Click({ Start-Process 'https://azureblog.co.uk/aev/' })
+$Ui.LinkAzureBlog.Add_RequestNavigate({ param($src, $e) Start-Process $e.Uri.AbsoluteUri; $e.Handled = $true })
 $Ui.BtnViewTerms.Add_Click({ try { [void](Show-TermsDialog -Owner $Window) } catch { Show-Error $_ } })
 $Ui.BtnIssues.Add_Click({ Start-Process "$RepoUrl/issues" })
 
@@ -9406,8 +10879,8 @@ $Ui.BtnDetailsCopy.Add_Click({
 $Ui.ToastClose.Add_Click({ $script:ToastTimer.Stop(); $Ui.Toast.Visibility = 'Collapsed' })
 $Ui.ToastAction.Add_Click({
         $target = [string]$Ui.ToastAction.Tag
-        if ($target) { Start-Process $target }
         $Ui.Toast.Visibility = 'Collapsed'
+        if ($target -eq 'aev:update') { Invoke-AevSelfUpdate } elseif ($target) { Start-Process $target }
     })
 
 # Window chrome
@@ -9512,6 +10985,150 @@ $Window.Add_Closing({
     })
 
 # ---------------------------------------------------------------------------------------------
+# Self-test (-Demo -SelfTest): builds every page, board and dialog against the demo tenant and
+# exits non-zero if anything throws. Used by CI so UI code is exercised before every release.
+# ---------------------------------------------------------------------------------------------
+$script:SelfTestFailures = New-Object System.Collections.Generic.List[string]
+$script:SelfTestPassed = 0
+function Test-AevStep {
+    param([string]$Name, [scriptblock]$Body)
+    try { $null = & $Body; $script:SelfTestPassed++ }
+    catch { $script:SelfTestFailures.Add("$Name :: $($_.Exception.Message) :: $(Get-ErrorDetail $_)") }
+    try { $Window.Dispatcher.Invoke([action] {}, 'Background') } catch { }
+}
+function Save-AevShot {
+    # Self-test only: save a PNG of the window so a person can check how a page looks.
+    param([string]$Name)
+    if (-not $OutputPath) { return }
+    try {
+        for ($i = 0; $i -lt 16; $i++) { $Window.Dispatcher.Invoke([action] {}, 'Background'); Start-Sleep -Milliseconds 60 }
+        $el = $Window.Content
+        $w = [int]$el.ActualWidth; $h = [int]$el.ActualHeight
+        if ($w -lt 10 -or $h -lt 10) { return }
+        $bmp = [Windows.Media.Imaging.RenderTargetBitmap]::new($w, $h, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+        $vis = [Windows.Media.DrawingVisual]::new(); $dc = $vis.RenderOpen()
+        $dc.DrawRectangle((New-Brush $(if ($script:IsDark) { '#202020' } else { '#F3F3F3' })), $null, [Windows.Rect]::new(0, 0, $w, $h))
+        $dc.DrawRectangle([Windows.Media.VisualBrush]::new($el), $null, [Windows.Rect]::new(0, 0, $w, $h)); $dc.Close()
+        $bmp.Render($vis)
+        $dir = Join-Path $OutputPath 'shots'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        if ($Name -like 'store-*') { $enc = [Windows.Media.Imaging.PngBitmapEncoder]::new(); $ext = 'png' } else { $enc = [Windows.Media.Imaging.JpegBitmapEncoder]::new(); $enc.QualityLevel = 82; $ext = 'jpg' }
+        $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+        $fs = [IO.File]::Create((Join-Path $dir "$Name.$ext")); try { $enc.Save($fs) } finally { $fs.Dispose() }
+    } catch { }
+}
+function Invoke-AevSelfTest {
+    try { $Window.WindowState = 'Normal'; $Window.Width = 1500; $Window.Height = 940 } catch { }
+    Test-AevStep 'model loaded' { if (-not $script:Model) { throw 'no model' } }
+    foreach ($k in $PageIcons.Keys) {
+        Test-AevStep "page exists: $k" { if (-not $script:Pages.ContainsKey($k)) { throw 'page was not built' } }
+        Test-AevStep "page shows: $k" { Show-Page $k; $Ui.PageHost.UpdateLayout() }
+    }
+    foreach ($n in 'Actions', 'Insights', 'Portfolio', 'Dashboards') { Test-AevStep "builds cleanly: $n" { $el = switch ($n) { 'Actions' { New-ActionsPage } 'Insights' { New-InsightsPage } 'Portfolio' { New-PortfolioPage } 'Dashboards' { New-DashboardsPage } }; $script:Pages[$n] = $el; if (-not $el) { throw 'returned nothing' } } }
+    foreach ($b in @($DashBoards.Keys)) {
+        $i = 0
+        foreach ($w in @(& $DashBoards[$b].Widgets)) { $i++; $script:StW = $w; Test-AevStep "widget: $b / $($w[4])" { $w = $script:StW; $c = if ($w.Count -gt 8) { & $w[6] $w[8] } else { & $w[6] }; if (-not $c) { throw 'no content' } } }
+        Test-AevStep "board: $b" { Switch-Dashboard $b; $Ui.PageHost.UpdateLayout() }
+    }
+    Test-AevStep 'insights: CA gaps' { $r = @(Get-CaGapRows); if (-not $r.Count) { throw 'no rows for the demo tenant' } }
+    Test-AevStep 'insights: attack paths' { $null = @(Get-AttackPaths) }
+    Test-AevStep 'insights: hygiene' { $r = @(Get-HygieneRows); if (-not $r.Count) { throw 'no rows for the demo tenant' } }
+    Test-AevStep 'insights: licence optimiser' { $null = @(Get-LicenceOptimiser) }
+    Test-AevStep 'insights: cost anomalies' { $null = @(Get-CostAnomalies) }
+    Test-AevStep 'insights: sign-in map' { $null = New-SignInMap }
+    Test-AevStep 'credentials report' { $h = ConvertTo-CredentialReportHtml $script:Model; if ($h -notmatch '</html>') { throw 'no html' } }
+    Test-AevStep 'branding' { $script:Settings.Brand = @{ Company = 'Contoso'; Colour = '#0F6CBD'; LogoPath = '' }; $h = Add-AevBranding '<html><body><p>x</p></body></html>'; $script:Settings.Brand = @{ Company = ''; Colour = ''; LogoPath = '' }; if ($h -notmatch 'Contoso') { throw 'brand bar missing' } }
+    Test-AevStep 'portfolio data' { $t = @(Get-PortfolioTenants); if ($t.Count -lt 2) { throw 'demo portfolio should have several tenants' } }
+    Test-AevStep 'risk acceptance' {
+        $f = @(Get-AllFindings | Where-Object { $_.Severity -eq 'High' })[0]; if (-not $f) { throw 'demo has no high finding' }
+        $before = $script:Model.Health.High; $key = Get-FindingKey $f
+        $script:Settings.Risk[$key] = @{ Reason = 'self-test'; Until = (Get-Date).AddDays(30).ToString('yyyy-MM-dd'); By = 'ci'; On = '' }
+        Update-RiskAcceptance $script:Model
+        $during = $script:Model.Health.High
+        $script:Settings.Risk.Remove($key); Update-RiskAcceptance $script:Model
+        if ($during -ne ($before - 1) -or $script:Model.Health.High -ne $before) { throw "high count went $before -> $during -> $($script:Model.Health.High)" }
+    }
+    Test-AevStep 'custom board' {
+        $cat = Get-WidgetCatalogue; if ($cat.Count -lt 10) { throw 'catalogue too small' }
+        $saved = $script:Settings.CustomBoards
+        $script:Settings.CustomBoards = @([pscustomobject]@{ Name = 'Self test'; Items = @($cat.Keys | Select-Object -First 5) })
+        Register-CustomBoards
+        $g = New-DashBoardGrid 'Self test'; $n = $g.Children.Count
+        $script:Settings.CustomBoards = $saved; Register-CustomBoards
+        if ($n -lt 3) { throw "only $n widgets placed" }
+    }
+    Test-AevStep 'time range' { $script:Settings.DashRange = 7; $a = @(Get-DSeries 'HealthScore').Count; $script:Settings.DashRange = 0; $b = @(Get-DSeries 'HealthScore').Count; if ($a -gt $b -or $b -lt 2) { throw "7 days gave $a points, all history gave $b" } }
+    Test-AevStep 'command palette' { $c = @(Get-PaletteCommands); if ($c.Count -lt 20) { throw 'too few commands' }; $Ui.SearchResults.Items.Clear(); Add-PaletteCommands '>'; if ($Ui.SearchResults.Items.Count -lt 20) { throw 'palette did not list commands' }; $Ui.SearchResults.Items.Clear() }
+    Test-AevStep 'ticket text' { $t = Get-FindingTicketText (@(Get-AllFindings)[0]); if ($t.Length -lt 40) { throw 'ticket text too short' } }
+    Test-AevStep 'diagnostics redaction' { $t = Get-DiagnosticsText @([pscustomobject]@{ Result = 'Pass'; Check = 'x'; Detail = 'someone@contoso.com 11111111-2222-3333-4444-555555555555' }); if ($t -match 'contoso\.com|11111111-2222') { throw 'personal details were not removed' } }
+    foreach ($d in @(@('finding dialog', { Show-FindingDialog (@(Get-AllFindings)[0]) }), @('wallboard settings', { Show-TvSettingsDialog }), @('alert channels', { Show-AlertChannelsDialog }), @('branding dialog', { Show-BrandDialog }),
+            @('app registration', { Show-AppRegDialog }), @('cloud runner', { Show-CloudRunnerDialog }), @('board builder', { Show-BoardBuilder }), @('ticket settings', { Show-TicketSettingsDialog }))) {
+        $script:StD = $d[1]
+        Test-AevStep "dialog: $($d[0])" { & $script:StD; if ($Ui.DialogLayer.Visibility -ne 'Visible') { throw 'dialog did not open' }; $Ui.DialogLayer.UpdateLayout(); Hide-AevDialog }
+    }
+    Test-AevStep 'wallboard opens' { Show-TvMode; if (-not $script:TvWindow) { throw 'wallboard did not open' }; $script:TvWindow.UpdateLayout(); $script:TvWindow.Close() }
+    Test-AevStep 'shared dashboard html' { $h = ConvertTo-DashboardHtml $script:Model; if ($h -notmatch '</html>' -or $h -notmatch '<polyline' -or $h -notmatch 'data-s="High"') { throw 'dashboard page is missing tiles, trends or findings' } }
+    Test-AevStep 'setup checks' { $c = @(Get-SetupChecks); if ($c.Count -lt 8) { throw 'too few checks' } }
+    Test-AevStep 'dialog: setup check' { Show-SetupCheck; if ($Ui.DialogLayer.Visibility -ne 'Visible') { throw 'dialog did not open' }; Hide-AevDialog }
+    Test-AevStep 'webhook payloads (no channels set)' { $r = @(Send-AevWebhooks 'x' @('y')); if ($r.Count) { throw 'sent with no channels configured' } }
+    Test-AevStep 'compare and drift' { Show-Page 'Portfolio'; $script:PfB.SelectedIndex = 2; $script:PfBase.SelectedIndex = 1; if (-not $script:PfCompareHost.Content -or -not $script:PfDriftHost.Content) { throw 'compare or drift did not render' } }
+    foreach ($pg in 'Overview', 'Actions', 'Insights', 'Portfolio') {
+        Select-Page $pg; Show-Page $pg; Save-AevShot "page-$pg"
+        try { $sv = $script:Pages[$pg]; if ($sv -is [Windows.Controls.ScrollViewer] ) { foreach ($off in $(if ($pg -eq 'Overview') { 560, 1120 } else { 800, 1600, 2400 })) { if ($sv.ScrollableHeight -ge ($off - 700)) { $sv.ScrollToVerticalOffset($off); Save-AevShot "page-$pg-$off" } }; $sv.ScrollToVerticalOffset(0) } } catch { }
+    }
+    Select-Page 'Dashboards'; Show-Page 'Dashboards'
+    foreach ($b in 'Executive', 'Security', 'Cost', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
+    try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
+    try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
+    try { Show-GlobalSearch; $Ui.SearchBox.Text = '>'; Update-GlobalSearch; Save-AevShot 'palette'; Hide-GlobalSearch } catch { }
+    if ($script:IsStore) {
+        Test-AevStep 'store: modules ship in the package' {
+            foreach ($mn in 'Microsoft.Graph.Authentication', 'Az.Accounts') {
+                $mod = @(Get-Module -ListAvailable -Name $mn | Where-Object { $_.ModuleBase -like "$($script:BundledModules)*" })
+                if (-not $mod.Count) { throw "$mn was not found under $($script:BundledModules)" }
+            }
+        }
+        Test-AevStep 'store: Graph module loaded from the package' { $gm = Get-Module Microsoft.Graph.Authentication; if (-not $gm -or $gm.ModuleBase -notlike "$($script:BundledModules)*") { throw "loaded from $($gm.ModuleBase)" } }
+        Test-AevStep 'store: no self-update' { Start-UpdateCheck -Manual; if ($Ui.UpdateText.Text -notlike '*Store*') { throw 'update check still runs' } }
+        Test-AevStep 'store: settings are writable' { Save-AevSettings }
+    }
+    # full-size screenshots for the Store listing (only on a screen big enough to be worth it)
+    try {
+        if ([Windows.SystemParameters]::PrimaryScreenWidth -ge 1900) {
+            $Ui.DemoBanner.Visibility = 'Collapsed'; $Window.WindowState = 'Maximized'
+            $n = 0
+            foreach ($shot in @(@('Overview', ''), @('Dashboards', 'Executive'), @('Actions', ''), @('Insights', ''), @('Portfolio', ''), @('Dashboards', 'Security'), @('Dashboards', 'Trends'))) {
+                $n++; Select-Page $shot[0]; Show-Page $shot[0]; if ($shot[1]) { Switch-Dashboard $shot[1] }
+                try { $Ui.Toast.Visibility = 'Collapsed' } catch { }
+                Save-AevShot ("store-{0}-{1}" -f $n, $(if ($shot[1]) { $shot[1] } else { $shot[0] }).ToLower())
+            }
+            # pages are rebuilt on a theme change, exactly as the theme button does it
+            $oldTheme = "$($script:Settings.Theme)"; $script:Settings.Theme = 'Dark'; Set-AevTheme
+            $script:Pages = @{}; Show-Model $script:Model; $Ui.DemoBanner.Visibility = 'Collapsed'
+            Select-Page 'Overview'; Show-Page 'Overview'; try { $Ui.Toast.Visibility = 'Collapsed' } catch { }; Save-AevShot 'store-8-overview-dark'
+            Select-Page 'Dashboards'; Show-Page 'Dashboards'; Switch-Dashboard 'Executive'; Save-AevShot 'store-9-executive-dark'
+            $script:Settings.Theme = $oldTheme; Set-AevTheme
+            $script:Pages = @{}; Show-Model $script:Model
+            $Window.WindowState = 'Normal'; $Ui.DemoBanner.Visibility = 'Visible'
+        }
+    } catch { Write-AevLog "Store screenshots: $($_.Exception.Message)" }
+    Test-AevStep 'report html' { $h = Add-AevBranding (ConvertTo-AevReportHtml $script:Model); if ($h -notmatch '</html>') { throw 'no html' } }
+}
+$script:SelfTestTimer = [Windows.Threading.DispatcherTimer]::new()
+$script:SelfTestTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+$script:SelfTestStart = [datetime]::Now
+$script:SelfTestTimer.Add_Tick({
+        try {
+            $age = ([datetime]::Now - $script:SelfTestStart).TotalSeconds
+            if ($age -gt 240) { $script:SelfTestTimer.Stop(); $script:SelfTestFailures.Add('Timed out waiting for the demo tenant to load'); $Window.Close(); return }
+            if (-not $script:Model -or $script:Busy) { return }
+            if ($script:AzureBusy -and $age -lt 90) { return }
+            $script:SelfTestTimer.Stop()
+            try { Invoke-AevSelfTest } catch { $script:SelfTestFailures.Add("Self-test crashed: $($_.Exception.Message) :: $(Get-ErrorDetail $_)") }
+            $Window.Close()
+        } catch { try { $script:SelfTestTimer.Stop(); $script:SelfTestFailures.Add("Self-test timer: $($_.Exception.Message)"); $Window.Close() } catch { } }
+    })
+
+# ---------------------------------------------------------------------------------------------
 # Start
 # ---------------------------------------------------------------------------------------------
 $script:PageTiles = @{}
@@ -9531,5 +11148,12 @@ Show-Page 'Overview'
 $Window.Add_ContentRendered({
         try { Start-UpdateCheck } catch { }
         if ($Demo) { try { Invoke-Demo } catch { Show-Error $_ } }
+        if ($SelfTest) { $script:SelfTestStart = [datetime]::Now; $script:SelfTestTimer.Start() }
     })
 [void]$Window.ShowDialog()
+if ($SelfTest) {
+    $lines = @("AEV $AppVersion self-test$(if ($script:IsStore) { ' (store edition)' }): $($script:SelfTestPassed) passed, $($script:SelfTestFailures.Count) failed") + @($script:SelfTestFailures | ForEach-Object { "FAIL  $_" })
+    try { if ($OutputPath) { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null; Set-Content -Path (Join-Path $OutputPath 'selftest.txt') -Value $lines -Encoding UTF8 } } catch { }
+    $lines | ForEach-Object { [Console]::Out.WriteLine($_) }
+    if ($script:SelfTestFailures.Count -or -not $script:SelfTestPassed) { exit 1 } else { exit 0 }
+}

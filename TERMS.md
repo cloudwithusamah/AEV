@@ -1,6 +1,6 @@
 # AEV Terms of Use
 
-**Version 1.0 · 28 November 2026**
+**Version 1.1 · 3 December 2026**
 
 AEV shows these terms the first time each person opens it, and again whenever the version changes. You can read them at any time in AEV under **Settings > About > Terms of use**.
 
@@ -18,7 +18,7 @@ AEV (Azure Estate Viewer) is free, open-source software released under the MIT L
 
 ## 4. Your data and privacy
 - AEV runs on your own computer. Data goes between your computer and Microsoft (Microsoft Graph and Azure Resource Manager) using your own sign-in.
-- AEV has no telemetry, no analytics and no AEV server. The only other connection is an optional update check to api.github.com, which sends no tenant data.
+- AEV has no telemetry, no analytics and no AEV server. The only other connections are to GitHub (an optional update check, and downloading an update if you ask for one, neither of which sends tenant data) and to any alert webhook or ticket system link that you choose to set up yourself.
 - Your settings are stored in %APPDATA%\AEV, and snapshots and logs in %LOCALAPPDATA%\AEV, on your computer only. You can delete them at any time.
 - Reports, exports, screenshots and scheduled emails can contain personal data (such as names, email addresses and sign-in locations) and security-sensitive information about weaknesses in your environment. Store and share them securely and in line with your data protection obligations, such as UK GDPR. For any data you collect with AEV, you or your organisation is the data controller.
 

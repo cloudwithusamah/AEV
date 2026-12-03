@@ -1,0 +1,7 @@
+{
+  "_comment": "From Partner Center > AEV > Product management > Product identity. These values are public (they end up inside every package), not secrets. DisplayName must be a name reserved for the app.",
+  "Name": "AzureBlog.AEV",
+  "Publisher": "CN=5CD0AEE9-1B26-41BD-AA8E-DDB574486F7B",
+  "PublisherDisplayName": "AzureBlog",
+  "DisplayName": "AEV"
+}
