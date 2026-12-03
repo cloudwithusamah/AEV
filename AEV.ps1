@@ -6640,86 +6640,95 @@ function New-OverviewPage {
     $hour = (Get-Date).Hour
     $greet = if ($hour -lt 12) { 'Good morning' } elseif ($hour -lt 18) { 'Good afternoon' } else { 'Good evening' }
     $title = if ($m.FirstName) { "$greet, $($m.FirstName)" } else { $greet }
-    $meta = '{0}  {3}  {1}  {3}  refreshed {2}' -f $m.TenantName, $m.Domain, $m.Collected.ToString('ddd d MMM, HH:mm'), [char]0xB7
+    $meta = '{0}  {2}  refreshed {1}' -f $m.TenantName, $m.Collected.ToString('ddd d MMM, HH:mm'), [char]0xB7
     [void]$stack.Children.Add((New-PageHeader $title $meta -Customise))
 
     $findings = @($Page.Sections | Where-Object { $_.Key -eq 'HealthChecks' } | ForEach-Object { $_.Rows })
     $high = [int]$m.Health.High; $med = [int]$m.Health.Medium; $low = [int]$m.Health.Low
 
-    # ---- Row A: estate health hero + health score -------------------------------------------
-    $hero = New-Card (New-Thickness 24 20 24 20)
-    try { $hero.Background = [Windows.Media.LinearGradientBrush]::new($Window.Resources['AccentSoft'].Color, $Window.Resources['CardBg'].Color, [Windows.Point]::new(0, 0), [Windows.Point]::new(1, 1)) } catch { }
-    $hsp = [Windows.Controls.StackPanel]::new()
+    # ---- Row A: the answer first - how healthy, what to fix first --------------------------------
+    $score = [double]$m.Health.Score
+    $statusText = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Fair' } else { 'Needs attention' }
+    $statusKind = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Warn' } else { 'Bad' }
+    $todo = @($findings | Where-Object { $_.Severity -in 'High', 'Medium' })
+    $areas = @($todo | ForEach-Object { "$($_.Area)" } | Sort-Object -Unique).Count
+
+    $hero = New-Card (New-Thickness 24 22 24 20)
+    try { $hero.Background = [Windows.Media.LinearGradientBrush]::new($Window.Resources["$($statusKind)Soft"].Color, $Window.Resources['CardBg'].Color, [Windows.Point]::new(0, 0), [Windows.Point]::new(0.7, 1)) } catch { }
+    $hg = [Windows.Controls.Grid]::new()
+    foreach ($w in 'Auto', '*') { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = $(if ($w -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }); [void]$hg.ColumnDefinitions.Add($cd) }
+    foreach ($i in 0..2) { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = [Windows.GridLength]::Auto; [void]$hg.RowDefinitions.Add($rd) }
+    $gcol = [Windows.Controls.StackPanel]::new(); $gcol.Margin = (New-Thickness 0 0 22 0); $gcol.VerticalAlignment = 'Center'
+    $gauge = New-Gauge $score 136
+    $gauge.HorizontalAlignment = 'Center'
+    $gcol.ToolTip = 'Health score out of 100. High findings cost the most, then medium, then low. Every fix moves the score. Accepted risks do not count.'
+    [void]$gcol.Children.Add($gauge)
+    $pill = New-StatusPill $statusText $statusKind; $pill.HorizontalAlignment = 'Center'; $pill.Margin = (New-Thickness 0 2 0 0)
+    [void]$gcol.Children.Add($pill)
+    [void]$hg.Children.Add($gcol)
+    $hsp = [Windows.Controls.StackPanel]::new(); $hsp.VerticalAlignment = 'Center'
     [void]$hsp.Children.Add((New-Text 'Estate health' 12.5 'TextSecondary' 'SemiBold'))
     $headline = if ($high) { "$high high-priority issue$(if ($high -ne 1) { 's' }) need$(if ($high -eq 1) { 's' }) attention" } elseif ($med) { "No high-priority issues, $med to review" } else { 'Looking good - no significant issues found' }
-    $hl = New-Text $headline 24 'TextPrimary' 'SemiBold' -Wrap -Display
-    $hl.Margin = (New-Thickness 0 4 0 14)
+    $hl = New-Text $headline 23 'TextPrimary' 'SemiBold' -Wrap -Display
+    $hl.Margin = (New-Thickness 0 3 0 6)
     [void]$hsp.Children.Add($hl)
-    $counts = [Windows.Controls.WrapPanel]::new()
+    $summary = if ($todo.Count) { "$($todo.Count) thing$(if ($todo.Count -ne 1) { 's' }) to fix across $areas area$(if ($areas -ne 1) { 's' }). $(if ($high) { 'Start with the list on the right.' } else { 'None are urgent.' })" } else { 'Nothing needs fixing today. The trends below show how the estate is moving.' }
+    [void]$hsp.Children.Add((New-Text $summary 13.5 'TextSecondary' -Wrap))
+    [Windows.Controls.Grid]::SetColumn($hsp, 1); [void]$hg.Children.Add($hsp)
+    $counts = [Windows.Controls.WrapPanel]::new(); $counts.Margin = (New-Thickness 0 16 0 0)
     foreach ($sev in @(@{ N = 'High'; K = 'Bad'; C = $high }, @{ N = 'Medium'; K = 'Warn'; C = $med }, @{ N = 'Low'; K = 'Info'; C = $low })) {
         $box = [Windows.Controls.Border]::new()
-        $box.CornerRadius = [Windows.CornerRadius]::new(8); $box.Padding = (New-Thickness 16 8 18 8); $box.Margin = (New-Thickness 0 0 10 6)
+        $box.CornerRadius = [Windows.CornerRadius]::new(8); $box.Padding = (New-Thickness 14 6 16 6); $box.Margin = (New-Thickness 0 0 8 6)
+        $box.Cursor = 'Hand'; $box.ToolTip = "See every $($sev.N.ToLower()) finding"; $box.Add_MouseLeftButtonUp({ Select-Page 'Actions' })
         Set-Res $box ([Windows.Controls.Border]::BackgroundProperty) $(if ($sev.C) { "$($sev.K)Soft" } else { 'NeutralSoft' })
         $bsp = [Windows.Controls.StackPanel]::new()
         $bsp.Orientation = 'Horizontal'
-        $num = New-Text "$($sev.C)" 22 $(if ($sev.C) { $sev.K } else { 'TextTertiary' }) 'SemiBold' -Display
-        [void]$bsp.Children.Add($num)
-        $lbl = New-Text "$($sev.N)`npriority" 11.5 'TextSecondary'
-        $lbl.Margin = (New-Thickness 10 0 0 0); $lbl.VerticalAlignment = 'Center'
+        [void]$bsp.Children.Add((New-Text "$($sev.C)" 20 $(if ($sev.C) { $sev.K } else { 'TextTertiary' }) 'SemiBold' -Display))
+        $lbl = New-Text $sev.N 12.5 'TextSecondary' 'SemiBold'
+        $lbl.Margin = (New-Thickness 8 0 0 0); $lbl.VerticalAlignment = 'Center'
         [void]$bsp.Children.Add($lbl)
         $box.Child = $bsp
         [void]$counts.Children.Add($box)
     }
-    [void]$hsp.Children.Add($counts)
-    $qa = [Windows.Controls.StackPanel]::new(); $qa.Orientation = 'Horizontal'; $qa.Margin = (New-Thickness 0 12 0 0)
-    $bDash = New-ButtonWithIcon 0xE8A9 'Open dashboards' 'AccentButton'; $bDash.Add_Click({ Select-Page 'Dashboards' }); $bDash.ToolTip = 'One-screen dashboards (Ctrl+D)'
-    $bTv = New-ButtonWithIcon 0xE7F4 'TV mode' 'SubtleButton'; $bTv.Margin = (New-Thickness 8 0 0 0); $bTv.Add_Click({ Show-TvMode }); $bTv.ToolTip = 'Full-screen wallboard (F11)'
-    [void]$qa.Children.Add($bDash); [void]$qa.Children.Add($bTv)
-    [void]$hsp.Children.Add($qa)
-    $chips = @($m.Changes | Where-Object { $_.Impact -in 'Worse', 'Review', 'Better' } | Select-Object -First 4)
-    if ($chips.Count) {
-        $cl = New-Text "Since $(if ($m.PreviousSnapshot) { ([datetime]$m.PreviousSnapshot).ToString('ddd d MMM, HH:mm') } else { 'last refresh' })" 12 'TextTertiary'
-        $cl.Margin = (New-Thickness 0 10 0 6)
-        [void]$hsp.Children.Add($cl)
-        $chipWrap = [Windows.Controls.WrapPanel]::new()
-        foreach ($c in $chips) {
-            $vis = Get-ImpactVisual $c.Impact
-            $chip = [Windows.Controls.Border]::new()
-            $chip.CornerRadius = [Windows.CornerRadius]::new(14); $chip.Padding = (New-Thickness 10 4 12 4); $chip.Margin = (New-Thickness 0 0 8 6)
-            $chip.BorderThickness = (New-Thickness 1 1 1 1)
-            Set-Res $chip ([Windows.Controls.Border]::BorderBrushProperty) 'CardBorder'
-            $csp = [Windows.Controls.StackPanel]::new()
-            $csp.Orientation = 'Horizontal'
-            [void]$csp.Children.Add((New-Glyph $vis.Glyph 12 $vis.Key))
-            $ct = New-Text (Get-ChangeText $c) 12 'TextPrimary'
-            $ct.Margin = (New-Thickness 6 0 0 0); $ct.MaxWidth = 320; $ct.TextTrimming = 'CharacterEllipsis'
-            [void]$csp.Children.Add($ct)
-            $chip.Child = $csp
-            [void]$chipWrap.Children.Add($chip)
-        }
-        [void]$hsp.Children.Add($chipWrap)
+    [Windows.Controls.Grid]::SetRow($counts, 1); [Windows.Controls.Grid]::SetColumnSpan($counts, 2); [void]$hg.Children.Add($counts)
+    $qa = [Windows.Controls.WrapPanel]::new(); $qa.Margin = (New-Thickness 0 8 0 0)
+    if ($todo.Count) {
+        $bFix = New-ButtonWithIcon 0xE8FD 'Plan the fixes' 'AccentButton'; $bFix.Margin = (New-Thickness 0 0 8 4); $bFix.Add_Click({ Select-Page 'Actions' }); $bFix.ToolTip = 'Give each finding an owner and a due date'
+        [void]$qa.Children.Add($bFix)
     }
-    $hero.Child = $hsp
+    $bDash = New-ButtonWithIcon 0xE8A9 'Dashboards' $(if ($todo.Count) { 'StandardButton' } else { 'AccentButton' }); $bDash.Margin = (New-Thickness 0 0 8 4); $bDash.Add_Click({ Select-Page 'Dashboards' }); $bDash.ToolTip = 'One-screen dashboards (Ctrl+D)'
+    $bTv = New-ButtonWithIcon 0xE7F4 'TV mode' 'SubtleButton'; $bTv.Margin = (New-Thickness 0 0 0 4); $bTv.Add_Click({ Show-TvMode }); $bTv.ToolTip = 'Full-screen wallboard (F11)'
+    [void]$qa.Children.Add($bDash); [void]$qa.Children.Add($bTv)
+    [Windows.Controls.Grid]::SetRow($qa, 2); [Windows.Controls.Grid]::SetColumnSpan($qa, 2); [void]$hg.Children.Add($qa)
+    $hero.Child = $hg
 
-    $gaugeCard = New-Card (New-Thickness 20 16 20 16)
-    $gsp = [Windows.Controls.StackPanel]::new()
-    $gh = [Windows.Controls.DockPanel]::new()
-    $score = [double]$m.Health.Score
-    $statusText = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Fair' } else { 'Needs attention' }
-    $statusKind = if ($score -ge 80) { 'Good' } elseif ($score -ge 60) { 'Warn' } else { 'Bad' }
-    $pill = New-StatusPill $statusText $statusKind
-    [Windows.Controls.DockPanel]::SetDock($pill, 'Right')
-    [void]$gh.Children.Add($pill)
-    [void]$gh.Children.Add((New-Text 'Health score' 15 'TextPrimary' 'SemiBold'))
-    [void]$gsp.Children.Add($gh)
-    $gauge = New-Gauge $score 160
-    $gauge.HorizontalAlignment = 'Center'; $gauge.Margin = (New-Thickness 0 12 0 4)
-    [void]$gsp.Children.Add($gauge)
-    $gx = New-Text 'Starts at 100: minus 10 per high, 3 per medium and 1 per low priority finding.' 11.5 'TextTertiary' -Wrap
-    $gx.TextAlignment = 'Center'
-    [void]$gsp.Children.Add($gx)
-    $gaugeCard.Child = $gsp
-    $rowA = New-ColumnsGrid @($hero, $gaugeCard) @(2.1, 1)
+    $ffList = [Windows.Controls.StackPanel]::new()
+    if ($todo.Count) {
+        foreach ($f in ($todo | Select-Object -First 4)) {
+            $dpr = [Windows.Controls.DockPanel]::new()
+            $dot = [Windows.Shapes.Ellipse]::new(); $dot.Width = 8; $dot.Height = 8; $dot.VerticalAlignment = 'Top'; $dot.Margin = (New-Thickness 0 6 10 0)
+            Set-Res $dot ([Windows.Shapes.Shape]::FillProperty) $(if ($f.Severity -eq 'High') { 'Bad' } else { 'Warn' })
+            [void]$dpr.Children.Add($dot)
+            $tsp = [Windows.Controls.StackPanel]::new()
+            $ft = New-Text $f.Finding 13 'TextPrimary' -Wrap; $ft.MaxHeight = 36; $ft.TextTrimming = 'CharacterEllipsis'; $ft.ToolTip = "$($f.Finding)"
+            [void]$tsp.Children.Add($ft)
+            [void]$tsp.Children.Add((New-Text "$($f.Severity)  $([char]0xB7)  $($f.Area)" 11.5 'TextTertiary'))
+            [void]$dpr.Children.Add($tsp)
+            [void]$ffList.Children.Add((New-ListRow $dpr $f { Show-Details $this.Tag 'Health check' }))
+        }
+    }
+    else {
+        $ok = [Windows.Controls.StackPanel]::new()
+        $ok.HorizontalAlignment = 'Center'; $ok.Margin = (New-Thickness 0 22 0 22)
+        $og = New-Glyph 0xE73E 24 'Good'; $og.HorizontalAlignment = 'Center'
+        [void]$ok.Children.Add($og)
+        $otx = New-Text 'Nothing urgent to fix' 13 'TextSecondary'
+        $otx.HorizontalAlignment = 'Center'; $otx.Margin = (New-Thickness 0 8 0 0)
+        [void]$ok.Children.Add($otx)
+        [void]$ffList.Children.Add($ok)
+    }
+    $ffCard = New-ChartCard 'Fix first' 'Click one for why it matters and how to fix it' $ffList $(if ($todo.Count -gt 4) { "All $($todo.Count)" } else { 'Actions' }) 'Actions'
+    $rowA = New-ColumnsGrid @($hero, $ffCard) @(1.5, 1)
     $rowA.Margin = (New-Thickness 0 0 12 16)
     [void]$stack.Children.Add($rowA)
 
@@ -6727,6 +6736,12 @@ function New-OverviewPage {
     $pinned = Get-PinnedTiles
     $wrap = [Windows.Controls.WrapPanel]::new()
     $wrap.Margin = (New-Thickness 0 0 0 4)
+    # tiles share the full width, so there is never a ragged gap on the right
+    $wrap.Add_SizeChanged({
+            $w = $this.ActualWidth; if ($w -lt 120) { return }
+            $n = [math]::Max(1, [math]::Floor($w / 232)); $cw = [math]::Floor($w / $n) - 12
+            foreach ($ch in $this.Children) { if ([math]::Abs([double]$ch.Width - $cw) -gt 0.5) { $ch.Width = $cw } }
+        })
     foreach ($name in $pinned) {
         $t = @($Page.Tiles | Where-Object { $_ -and $_.Title -eq $name }) | Select-Object -First 1
         if ($t) { [void]$wrap.Children.Add((New-TileElement $t 'Overview')) }
@@ -6769,39 +6784,46 @@ function New-OverviewPage {
     try { $rowB = New-ColumnsGrid @($ssCard, $devCard, $licCard) @(1.15, 1, 1) }
     catch { Write-AevLog "Overview charts: $($_.Exception.Message) $(Get-ErrorDetail $_)"; $rowB = New-InfoBar 'Warn' 'Charts could not be drawn' "$($_.Exception.Message) $(Get-ErrorDetail $_)" }
     $rowB.Margin = (New-Thickness 0 0 12 16)
-    [void]$stack.Children.Add($rowB)
 
-    # ---- Row C: priorities + recent changes ------------------------------------------------------
-    $prio = @($findings | Where-Object { $_.Severity -in 'High', 'Medium' } | Select-Object -First 6)
-    $prioList = [Windows.Controls.StackPanel]::new()
-    if ($prio.Count) {
-        foreach ($f in $prio) {
-            $dpr = [Windows.Controls.DockPanel]::new()
-            $sp = New-StatusPill $f.Severity $(if ($f.Severity -eq 'High') { 'Bad' } else { 'Warn' })
-            $sp.MinWidth = 64; $sp.VerticalAlignment = 'Top'
-            [void]$dpr.Children.Add($sp)
-            $ar = New-Text $f.Area 12 'TextTertiary'
-            [Windows.Controls.DockPanel]::SetDock($ar, 'Right'); $ar.Margin = (New-Thickness 10 2 0 0)
-            [void]$dpr.Children.Add($ar)
-            $ft = New-Text $f.Finding 13 'TextPrimary' -Wrap
-            $ft.Margin = (New-Thickness 12 1 0 0)
-            [void]$dpr.Children.Add($ft)
-            [void]$prioList.Children.Add((New-ListRow $dpr $f { Show-Details $this.Tag 'Health check' }))
-        }
+    # ---- Row C: worth knowing + recent changes ------------------------------------------------------
+    # the three or four facts a head of IT asks about straight after "are we OK?"
+    $wk = New-Object System.Collections.Generic.List[object]
+    try {
+        $save = 0; foreach ($r in @(Get-LicenceOptimiser)) { $save += [double]$r._Monthly }
+        if ($save -gt 0) { $wk.Add(@{ G = 0xE8C7; K = 'Good'; V = ('{0}{1:N0}' -f $m.Currency, $save); T = 'a month in licences you could reclaim'; P = 'Insights' }) }
+    } catch { Write-AevLog "Overview savings: $($_.Exception.Message)" }
+    try {
+        $cred = @(Get-CredentialItems $m)
+        $exp = @($cred | Where-Object { "$($_.Status)" -eq 'Expired' }).Count
+        if ($cred.Count) { $wk.Add(@{ G = 0xE8D7; K = $(if ($exp) { 'Bad' } else { 'Warn' }); V = "$($cred.Count)"; T = "secret$(if ($cred.Count -ne 1) { 's' }) and certificate$(if ($cred.Count -ne 1) { 's' }) expired or expiring$(if ($exp) { " ($exp already expired)" })"; P = 'Insights' }) }
+    } catch { Write-AevLog "Overview credentials: $($_.Exception.Message)" }
+    try {
+        $ap = @(Get-AttackPaths).Count
+        if ($ap) { $wk.Add(@{ G = 0xE7BA; K = 'Bad'; V = "$ap"; T = "attack path$(if ($ap -ne 1) { 's' }) an intruder could follow"; P = 'Insights' }) }
+    } catch { Write-AevLog "Overview attack paths: $($_.Exception.Message)" }
+    try {
+        $un = @($todo | Where-Object { -not "$((Get-ActionEntry $_).Owner)" }).Count
+        if ($todo.Count) { $wk.Add(@{ G = 0xE77B; K = $(if ($un) { 'Warn' } else { 'Good' }); V = "$un"; T = "of $($todo.Count) findings have no owner yet"; P = 'Actions' }) }
+    } catch { Write-AevLog "Overview owners: $($_.Exception.Message)" }
+    $wkList = [Windows.Controls.StackPanel]::new()
+    foreach ($x in $wk) {
+        $dpr = [Windows.Controls.DockPanel]::new()
+        $ib = [Windows.Controls.Border]::new(); $ib.Width = 34; $ib.Height = 34; $ib.CornerRadius = [Windows.CornerRadius]::new(8); $ib.Margin = (New-Thickness 0 0 12 0); $ib.VerticalAlignment = 'Center'
+        Set-Res $ib ([Windows.Controls.Border]::BackgroundProperty) "$($x.K)Soft"
+        $ig = New-Glyph $x.G 16 $x.K; $ig.HorizontalAlignment = 'Center'; $ig.VerticalAlignment = 'Center'; $ib.Child = $ig
+        [void]$dpr.Children.Add($ib)
+        $chev = New-Glyph 0xE76C 11 'TextTertiary'; $chev.VerticalAlignment = 'Center'; $chev.Margin = (New-Thickness 8 0 0 0)
+        [Windows.Controls.DockPanel]::SetDock($chev, 'Right'); [void]$dpr.Children.Add($chev)
+        $tsp = [Windows.Controls.StackPanel]::new(); $tsp.VerticalAlignment = 'Center'
+        [void]$tsp.Children.Add((New-Text $x.V 18 'TextPrimary' 'SemiBold' -Display))
+        [void]$tsp.Children.Add((New-Text $x.T 12.5 'TextSecondary' -Wrap))
+        [void]$dpr.Children.Add($tsp)
+        [void]$wkList.Children.Add((New-ListRow $dpr $x.P { Select-Page ([string]$this.Tag) }))
     }
-    else {
-        $ok = [Windows.Controls.StackPanel]::new()
-        $ok.HorizontalAlignment = 'Center'; $ok.Margin = (New-Thickness 0 16 0 16)
-        $og = New-Glyph 0xE73E 22 'Good'; $og.HorizontalAlignment = 'Center'
-        [void]$ok.Children.Add($og)
-        $otx = New-Text 'No high or medium priority issues' 13 'TextSecondary'
-        $otx.HorizontalAlignment = 'Center'; $otx.Margin = (New-Thickness 0 8 0 0)
-        [void]$ok.Children.Add($otx)
-        [void]$prioList.Children.Add($ok)
-    }
-    $prioCard = New-ChartCard 'Top priorities' 'Click an item for why it matters and how to fix it' $prioList
+    if (-not $wk.Count) { $e0 = New-Text 'Nothing to flag. Savings, expiring credentials and attack paths show here when AEV finds any.' 13 'TextSecondary' -Wrap; $e0.Margin = (New-Thickness 0 12 0 12); [void]$wkList.Children.Add($e0) }
+    $prioCard = New-ChartCard 'Worth knowing' 'Money, expiry dates and exposure' $wkList 'Insights' 'Insights'
 
-    $chg = @($m.Changes | Select-Object -First 7)
+    $chg = @($m.Changes | Select-Object -First 5)
     $chgList = [Windows.Controls.StackPanel]::new()
     if ($chg.Count) {
         foreach ($c in $chg) {
@@ -6830,6 +6852,7 @@ function New-OverviewPage {
     $rowC = New-ColumnsGrid @($prioCard, $chgCard) @(1, 1)
     $rowC.Margin = (New-Thickness 0 0 12 16)
     [void]$stack.Children.Add($rowC)
+    [void]$stack.Children.Add($rowB)
 
     # ---- data gaps banner + sections -----------------------------------------------------------------
     $gaps = @($Page.Sections | Where-Object { $_.Key -eq 'DataGaps' } | ForEach-Object { $_.Rows })
@@ -10982,7 +11005,7 @@ function Invoke-AevSelfTest {
     Test-AevStep 'compare and drift' { Show-Page 'Portfolio'; $script:PfB.SelectedIndex = 2; $script:PfBase.SelectedIndex = 1; if (-not $script:PfCompareHost.Content -or -not $script:PfDriftHost.Content) { throw 'compare or drift did not render' } }
     foreach ($pg in 'Overview', 'Actions', 'Insights', 'Portfolio') {
         Select-Page $pg; Show-Page $pg; Save-AevShot "page-$pg"
-        try { $sv = $script:Pages[$pg]; if ($sv -is [Windows.Controls.ScrollViewer] -and $pg -ne 'Overview') { foreach ($off in 800, 1600, 2400) { if ($sv.ScrollableHeight -ge ($off - 700)) { $sv.ScrollToVerticalOffset($off); Save-AevShot "page-$pg-$off" } }; $sv.ScrollToVerticalOffset(0) } } catch { }
+        try { $sv = $script:Pages[$pg]; if ($sv -is [Windows.Controls.ScrollViewer] ) { foreach ($off in $(if ($pg -eq 'Overview') { 560, 1120 } else { 800, 1600, 2400 })) { if ($sv.ScrollableHeight -ge ($off - 700)) { $sv.ScrollToVerticalOffset($off); Save-AevShot "page-$pg-$off" } }; $sv.ScrollToVerticalOffset(0) } } catch { }
     }
     Select-Page 'Dashboards'; Show-Page 'Dashboards'
     foreach ($b in 'Executive', 'Security', 'Cost', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
