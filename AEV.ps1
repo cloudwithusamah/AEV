@@ -10882,7 +10882,27 @@ function Test-AevStep {
     catch { $script:SelfTestFailures.Add("$Name :: $($_.Exception.Message) :: $(Get-ErrorDetail $_)") }
     try { $Window.Dispatcher.Invoke([action] {}, 'Background') } catch { }
 }
+function Save-AevShot {
+    # Self-test only: save a PNG of the window so a person can check how a page looks.
+    param([string]$Name)
+    if (-not $OutputPath) { return }
+    try {
+        for ($i = 0; $i -lt 16; $i++) { $Window.Dispatcher.Invoke([action] {}, 'Background'); Start-Sleep -Milliseconds 60 }
+        $el = $Window.Content
+        $w = [int]$el.ActualWidth; $h = [int]$el.ActualHeight
+        if ($w -lt 10 -or $h -lt 10) { return }
+        $bmp = [Windows.Media.Imaging.RenderTargetBitmap]::new($w, $h, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+        $vis = [Windows.Media.DrawingVisual]::new(); $dc = $vis.RenderOpen()
+        $dc.DrawRectangle((New-Brush $(if ($script:IsDark) { '#202020' } else { '#F3F3F3' })), $null, [Windows.Rect]::new(0, 0, $w, $h))
+        $dc.DrawRectangle([Windows.Media.VisualBrush]::new($el), $null, [Windows.Rect]::new(0, 0, $w, $h)); $dc.Close()
+        $bmp.Render($vis)
+        $dir = Join-Path $OutputPath 'shots'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $enc = [Windows.Media.Imaging.JpegBitmapEncoder]::new(); $enc.QualityLevel = 82; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+        $fs = [IO.File]::Create((Join-Path $dir "$Name.jpg")); try { $enc.Save($fs) } finally { $fs.Dispose() }
+    } catch { }
+}
 function Invoke-AevSelfTest {
+    try { $Window.WindowState = 'Normal'; $Window.Width = 1500; $Window.Height = 940 } catch { }
     Test-AevStep 'model loaded' { if (-not $script:Model) { throw 'no model' } }
     foreach ($k in $PageIcons.Keys) {
         Test-AevStep "page exists: $k" { if (-not $script:Pages.ContainsKey($k)) { throw 'page was not built' } }
@@ -10936,6 +10956,15 @@ function Invoke-AevSelfTest {
     Test-AevStep 'dialog: setup check' { Show-SetupCheck; if ($Ui.DialogLayer.Visibility -ne 'Visible') { throw 'dialog did not open' }; Hide-AevDialog }
     Test-AevStep 'webhook payloads (no channels set)' { $r = @(Send-AevWebhooks 'x' @('y')); if ($r.Count) { throw 'sent with no channels configured' } }
     Test-AevStep 'compare and drift' { Show-Page 'Portfolio'; $script:PfB.SelectedIndex = 2; $script:PfBase.SelectedIndex = 1; if (-not $script:PfCompareHost.Content -or -not $script:PfDriftHost.Content) { throw 'compare or drift did not render' } }
+    foreach ($pg in 'Overview', 'Actions', 'Insights', 'Portfolio') {
+        Show-Page $pg; Save-AevShot "page-$pg"
+        try { $sv = $script:Pages[$pg]; if ($sv -is [Windows.Controls.ScrollViewer] -and $pg -ne 'Overview') { foreach ($off in 800, 1600, 2400) { if ($sv.ScrollableHeight -ge ($off - 700)) { $sv.ScrollToVerticalOffset($off); Save-AevShot "page-$pg-$off" } }; $sv.ScrollToVerticalOffset(0) } } catch { }
+    }
+    Show-Page 'Dashboards'
+    foreach ($b in 'Executive', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
+    try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
+    try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
+    try { Show-GlobalSearch; $Ui.SearchBox.Text = '>'; Update-GlobalSearch; Save-AevShot 'palette'; Hide-GlobalSearch } catch { }
     Test-AevStep 'report html' { $h = Add-AevBranding (ConvertTo-AevReportHtml $script:Model); if ($h -notmatch '</html>') { throw 'no html' } }
 }
 $script:SelfTestTimer = [Windows.Threading.DispatcherTimer]::new()
