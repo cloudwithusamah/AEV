@@ -2,7 +2,7 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
-## [1.4.1] - unreleased
+## [1.4.1] - 2026-12-03
 
 ### Added
 - **Microsoft Store edition.** The same app, packaged for the Store: installed and updated by Windows, signed by Microsoft (no SmartScreen warning), and with the Microsoft Graph and Az.Accounts PowerShell modules inside the package, so it never downloads or installs anything at run time. In-app updating is switched off in this edition because the Store handles it. Scheduled reports use the `aev` command, which survives updates.
