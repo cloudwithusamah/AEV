@@ -2,6 +2,12 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.2] - 2026-12-03
+
+### Fixed
+- **Sign in** in `AEV.exe` still failed with "A window handle must be configured" for most people after 1.3.1 ([#5](https://github.com/cloudwithusamah/AEV/issues/5)). From Microsoft.Graph.Authentication 2.34.0, the Windows sign-in broker (WAM) is always used with the default Microsoft Graph Command Line Tools app, and the setting 1.3.1 relied on is ignored. AEV now gives the broker a window to attach to: a hidden console window owned by AEV's main window, the same set-up Windows Terminal and VS Code use. The Microsoft sign-in window opens over AEV.
+- Clearer messages when sign-in fails because the organisation requires admin consent, and sign-in errors are now written to the log.
+
 ## [1.3.1] - 2026-12-01
 
 ### Fixed

@@ -117,7 +117,7 @@ $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]:
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.3.1'
+$AppVersion  = '1.3.2'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -341,30 +341,59 @@ If these terms change, AEV will ask you to read and accept the new version befor
 By selecting "Agree and continue" you confirm that you have read and accept these terms, and that you are authorised to review the environments you connect AEV to. If you do not agree, select "Decline" and do not use AEV.
 '@
 
-# Newer Microsoft.Graph.Authentication versions sign in through the Windows broker (WAM) by default.
-# WAM needs a parent window handle, which AEV.exe (no console window) can't provide:
-# "InteractiveBrowserCredential authentication failed: A window handle must be configured".
-# Use the system browser for AEV's own sign-in, and put the user's setting back afterwards.
+# Microsoft.Graph.Authentication 2.34.0 and later always sign in through the Windows broker (WAM) when the
+# default Microsoft Graph Command Line Tools app is used; Set-MgGraphOption -DisableLoginByWAM is ignored for it.
+# WAM parents its sign-in window to the process's console window. AEV.exe is built without a console, so
+# Connect-MgGraph fails with "A window handle must be configured". Give the process a hidden console window
+# owned by AEV's main window (the same arrangement Windows Terminal and VS Code use), so WAM opens over AEV.
+function Initialize-AevSignInWindow {
+    try {
+        if (-not ('AevConsoleHost' -as [type])) {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AevConsoleHost {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] public static extern bool AllocConsole();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")] static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int value);
+    public static void SetOwner(IntPtr hWnd, IntPtr owner) {
+        if (IntPtr.Size == 8) { SetWindowLongPtr64(hWnd, -8, owner); } else { SetWindowLong32(hWnd, -8, owner.ToInt32()); }
+    }
+}
+'@
+        }
+        $console = [AevConsoleHost]::GetConsoleWindow()
+        $created = $false
+        if ($console -eq [IntPtr]::Zero) {
+            [void][AevConsoleHost]::AllocConsole()
+            $console = [AevConsoleHost]::GetConsoleWindow()
+            if ($console -ne [IntPtr]::Zero) { [void][AevConsoleHost]::ShowWindow($console, 0); $created = $true }
+        }
+        if ($created) {
+            $owner = [IntPtr]::Zero
+            try { if ($Window) { $owner = [Windows.Interop.WindowInteropHelper]::new($Window).Handle } } catch { }
+            if ($owner -ne [IntPtr]::Zero) { [AevConsoleHost]::SetOwner($console, $owner) }
+        }
+    }
+    catch { try { Write-AevLog "Could not prepare the sign-in window: $($_.Exception.Message)" } catch { } }
+}
+
 function Use-AevBrowserSignIn {
     param([scriptblock]$Connect)
-    $prev = $null; $changed = $false
-    try {
-        $cmd = Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue
-        if ($cmd -and $cmd.Parameters.ContainsKey('DisableLoginByWAM')) {
-            try { $prev = (Get-MgGraphOption -ErrorAction Stop).DisableLoginByWAM } catch { }
-            if ($prev -ne $true) { Set-MgGraphOption -DisableLoginByWAM $true -ErrorAction Stop | Out-Null; $changed = $true }
-        }
-    }
-    catch { try { Write-AevLog "Could not switch Graph sign-in to the browser: $($_.Exception.Message)" } catch { } }
+    Initialize-AevSignInWindow
     try { & $Connect }
     catch {
-        if ($_.Exception.Message -match 'window handle') {
-            throw "Microsoft sign-in could not open. Your Microsoft.Graph.Authentication module is trying to use the Windows sign-in broker, which AEV.exe can't host. Update the module (Update-Module Microsoft.Graph.Authentication) or run AEV.ps1 from PowerShell instead.`n`nDetails: $($_.Exception.Message)"
+        $m = $_.Exception.Message
+        try { Write-AevLog "Graph sign-in failed: $m" } catch { }
+        if ($m -match 'window handle') {
+            throw "Microsoft sign-in couldn't open its window. As a workaround, run AEV.ps1 from a PowerShell window, then report this on GitHub with your Microsoft.Graph.Authentication version (Get-Module Microsoft.Graph.Authentication -ListAvailable).`n`nDetails: $m"
+        }
+        if ($m -match 'AADSTS65001|consent|admin approval|AADSTS90094') {
+            throw "Your organisation needs an administrator to approve AEV's read-only permissions before you can sign in. Ask a Global Administrator or Privileged Role Administrator to sign in to AEV once and approve the consent prompt for the organisation, or create your own app registration (see docs/PERMISSIONS.md).`n`nDetails: $m"
         }
         throw
-    }
-    finally {
-        if ($changed) { try { Set-MgGraphOption -DisableLoginByWAM ([bool]$prev) -ErrorAction Stop | Out-Null } catch { } }
     }
 }
 
