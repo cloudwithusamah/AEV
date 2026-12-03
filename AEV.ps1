@@ -11072,12 +11072,16 @@ function Invoke-AevSelfTest {
             $n = 0
             foreach ($shot in @(@('Overview', ''), @('Dashboards', 'Executive'), @('Actions', ''), @('Insights', ''), @('Portfolio', ''), @('Dashboards', 'Security'), @('Dashboards', 'Trends'))) {
                 $n++; Select-Page $shot[0]; Show-Page $shot[0]; if ($shot[1]) { Switch-Dashboard $shot[1] }
+                try { $Ui.Toast.Visibility = 'Collapsed' } catch { }
                 Save-AevShot ("store-{0}-{1}" -f $n, $(if ($shot[1]) { $shot[1] } else { $shot[0] }).ToLower())
             }
+            # pages are rebuilt on a theme change, exactly as the theme button does it
             $oldTheme = "$($script:Settings.Theme)"; $script:Settings.Theme = 'Dark'; Set-AevTheme
-            Select-Page 'Overview'; Show-Page 'Overview'; Save-AevShot 'store-8-overview-dark'
+            $script:Pages = @{}; Show-Model $script:Model; $Ui.DemoBanner.Visibility = 'Collapsed'
+            Select-Page 'Overview'; Show-Page 'Overview'; try { $Ui.Toast.Visibility = 'Collapsed' } catch { }; Save-AevShot 'store-8-overview-dark'
             Select-Page 'Dashboards'; Show-Page 'Dashboards'; Switch-Dashboard 'Executive'; Save-AevShot 'store-9-executive-dark'
             $script:Settings.Theme = $oldTheme; Set-AevTheme
+            $script:Pages = @{}; Show-Model $script:Model
             $Window.WindowState = 'Normal'; $Ui.DemoBanner.Visibility = 'Visible'
         }
     } catch { Write-AevLog "Store screenshots: $($_.Exception.Message)" }
