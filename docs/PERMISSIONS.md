@@ -28,7 +28,7 @@ AEV uses **delegated, read-only** Microsoft Graph permissions. Delegated means A
 | `ThreatHunting.Read.All` | Defender for Endpoint coverage (advanced hunting) |
 | `BitLockerKey.ReadBasic.All` | Which devices have a BitLocker recovery key escrowed (key metadata only, never the key itself) |
 | `TeamworkDevice.Read.All` | Teams Rooms and Teams device health |
-| `MailboxSettings.Read` | Inbox rules that forward mail to external addresses |
+| `MailboxSettings.Read` | Inbox rules that forward mail to external addresses. **App-only sign-in only:** with an interactive sign-in Microsoft Graph lets AEV read just your own mailbox, so AEV skips this check and says so under Data gaps. It runs in scheduled reports that sign in with a certificate. |
 | `InformationProtectionPolicy.Read` | Published sensitivity labels |
 | `ConsentRequest.Read.All` | Pending admin consent requests |
 

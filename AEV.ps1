@@ -151,7 +151,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.1'
+$AppVersion  = '1.4.2'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -1653,8 +1653,18 @@ $CollectorScript = {
             , (Invoke-Graph "v1.0/auditLogs/signIns?`$filter=createdDateTime ge $since&`$select=createdDateTime,userPrincipalName,userDisplayName,appDisplayName,clientAppUsed,location,status,isInteractive,conditionalAccessStatus&`$top=999" -All -Max 10000)
         }
         Step 'Guest invitations' {
-            $since = [datetime]::UtcNow.AddDays(-90).ToString('yyyy-MM-ddTHH:mm:ssZ')
-            , (Invoke-Graph "v1.0/auditLogs/directoryAudits?`$filter=activityDisplayName eq 'Invite external user' and activityDateTime ge $since&`$top=999" -All -Max 2000)
+            # Entra keeps directory audit logs for 30 days (7 on the free tier) and Graph rejects an older
+            # start date outright, so ask for 30 and fall back to the earliest date the error names.
+            $q = "v1.0/auditLogs/directoryAudits?`$filter=activityDisplayName eq 'Invite external user' and activityDateTime ge {0}&`$top=999"
+            $since = [datetime]::UtcNow.AddDays(-30).AddMinutes(10)
+            try { , (Invoke-Graph ($q -f $since.ToString('yyyy-MM-ddTHH:mm:ssZ')) -All -Max 2000) }
+            catch {
+                $msg = "$($_.Exception.Message) $($_.Exception.InnerException.Message)"
+                if ($msg -notmatch 'Minimum allowed time') { throw }
+                $min = [datetime]::UtcNow.AddDays(-7).AddMinutes(10)
+                if ($msg -match 'is (\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2} [AP]M)') { try { $min = [datetime]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture).AddMinutes(10) } catch { } }
+                , (Invoke-Graph ($q -f $min.ToString('yyyy-MM-ddTHH:mm:ssZ')) -All -Max 2000)
+            }
         }
         Step 'PIM activations' {
             $since = [datetime]::UtcNow.AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -1664,12 +1674,23 @@ $CollectorScript = {
         Step 'Admin consent policy' { Invoke-Graph 'v1.0/policies/adminConsentRequestPolicy' }
         Step 'Consent requests' { , (Invoke-Graph "v1.0/identityGovernance/appConsent/appConsentRequests?`$filter=userConsentRequests/any(u:u/status eq 'InProgress')" -All) }
         Step 'BitLocker keys' { , (Invoke-Graph 'v1.0/informationProtection/bitlocker/recoveryKeys?$select=id,deviceId,createdDateTime,volumeType' -All -Max 20000) }
-        Step 'Copilot usage' { , (Invoke-Graph "beta/reports/getMicrosoft365CopilotUsageUserDetail(period='D30')?`$format=application/json" -All) }
+        Step 'Copilot usage' {
+            # The report moved to "v2", which takes a 28-day period and rejects 30. Tenants still on the
+            # old version want 30, so try 28 first and fall back.
+            try { , (Invoke-Graph "beta/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')?`$format=application/json" -All) }
+            catch {
+                if ("$($_.Exception.Message) $($_.Exception.InnerException.Message)" -notmatch 'HTTP 400') { throw }
+                , (Invoke-Graph "beta/reports/getMicrosoft365CopilotUsageUserDetail(period='D30')?`$format=application/json" -All)
+            }
+        }
         Step 'Teams Rooms' { , (Invoke-Graph 'beta/teamwork/devices' -All) }
         Step 'Sensitivity labels' { , (Invoke-Graph 'beta/security/informationProtection/sensitivityLabels' -All) }
         Step 'Feature update profiles' { , (Invoke-Graph 'beta/deviceManagement/windowsFeatureUpdateProfiles' -All) }
         Step 'Mail forwarding' {
             # Inbox rules that forward or redirect mail. Read per mailbox, so capped for large tenants.
+            # With an interactive sign-in Graph only allows the signed-in user's own mailbox (every other
+            # mailbox is HTTP 403, even for a Global Administrator), so the check needs app-only sign-in.
+            if ($cfg.Delegated) { throw 'Needs app-only sign-in. With an interactive sign-in Microsoft Graph only lets AEV read your own inbox rules, so external forwarding is checked in scheduled reports that sign in with a certificate (see docs/PERMISSIONS.md).' }
             $out = New-Object System.Collections.Generic.List[object]
             $allUsers = Invoke-Graph "v1.0/users?`$filter=accountEnabled eq true and userType eq 'Member'&`$select=id,userPrincipalName,displayName,assignedLicenses&`$top=999" -All
             $us = @($allUsers | Where-Object { @($_.assignedLicenses).Count })
@@ -3059,7 +3080,11 @@ $CollectorScript = {
         $findingRows = @($findings | Sort-Object _Order, Area)
 
         $gapRows = New-Object System.Collections.Generic.List[object]
-        foreach ($k in ($CollErrors.Keys | Sort-Object)) { if ($k -ne 'Licence names') { $gapRows.Add([pscustomobject]@{ Area = $k; Problem = $CollErrors[$k] }) } }
+        foreach ($k in ($CollErrors.Keys | Sort-Object)) {
+            if ($k -eq 'Licence names') { continue }
+            if ("$($CollErrors[$k])" -like 'Needs app-only sign-in*') { [void]$sync.Notes.Add("$($k): $($CollErrors[$k])"); continue }   # not a failure: the check cannot run in this sign-in mode
+            $gapRows.Add([pscustomobject]@{ Area = $k; Problem = $CollErrors[$k] })
+        }
         foreach ($n in $sync.Notes) { $gapRows.Add([pscustomobject]@{ Area = 'Note'; Problem = $n }) }
 
         # ---- tiles -------------------------------------------------------------------------------
@@ -3459,8 +3484,8 @@ $CollectorScript = {
             New-Section 'PimActivations' 'PIM activation log (30 days)' $v11.PimActivations '' @('PIM activations')
         )
         Add-ToPage 'Users' -Sections @(
-            New-Section 'GuestInviters' 'Who invites guests (90 days)' $v11.GuestInviters '' @('Guest invitations')
-            New-Section 'GuestInvites' 'Guest invitations (90 days)' $v11.GuestInvites '' @('Guest invitations')
+            New-Section 'GuestInviters' 'Who invites guests (last 30 days)' $v11.GuestInviters '' @('Guest invitations')
+            New-Section 'GuestInvites' 'Guest invitations (last 30 days)' $v11.GuestInvites '' @('Guest invitations')
         )
         Add-ToPage 'Apps & SSO' -Sections @(
             New-Section 'ConsentSettings' 'App consent and user settings' $v11.ConsentSettings '' @('Authorization policy', 'Admin consent policy')
@@ -3853,7 +3878,7 @@ function Invoke-AevHeadless {
             Errors = @{}; Notes = New-Object System.Collections.ArrayList; SignInAvailable = $false; OwnersAvailable = $false
         })
     $cfg = @{
-        Demo = [bool]$Demo
+        Demo = [bool]$Demo; Delegated = (-not $Demo -and "$($ctx.AuthType)" -eq 'Delegated')
         Token = $(if ($Demo) { $null } else { Get-GraphToken }); Account = $(if ($Demo) { 'alex.morgan@harbourline.example' } elseif ($ctx.Account) { $ctx.Account } else { "app:$($ctx.ClientId)" }); Version = $AppVersion
         InactiveDays = [int](Get-AevSetting 'InactiveDays'); StaleDeviceDays = [int](Get-AevSetting 'StaleDeviceDays'); CredDays = [int](Get-AevSetting 'CredentialExpiryDays')
         Prices = Get-AevPrices; Currency = "$($script:Settings.Currency)"; BreakGlass = "$($script:Settings.BreakGlass)"; SnapshotDir = $(if ($Demo) { $null } else { $HistoryDir }); PluginDir = $(if ($Demo) { $null } else { $PluginDir })
@@ -10608,6 +10633,7 @@ function Start-Collection {
 
     $cfg = @{
         Demo            = [bool]$script:DemoMode
+        Delegated       = (-not $script:DemoMode -and "$($ctx.AuthType)" -eq 'Delegated')
         Token           = $(if ($script:DemoMode) { $null } else { Get-GraphToken })
         Account         = $(if ($script:DemoMode) { 'alex.morgan@harbourline.example' } else { $ctx.Account })
         Version         = $AppVersion

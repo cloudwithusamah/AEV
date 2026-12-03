@@ -2,6 +2,15 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2026-12-03
+
+### Fixed
+- **Guest invitations always showed under Data gaps** ([#7](https://github.com/cloudwithusamah/AEV/issues/7)). AEV asked for 90 days of directory audit logs, but Entra ID keeps 30 (7 on the free tier) and rejects an older start date. It now asks for 30 days and falls back to the earliest date Entra allows. The sections are labelled "last 30 days".
+- **Copilot usage always showed under Data gaps** ([#8](https://github.com/cloudwithusamah/AEV/issues/8)). Microsoft moved the Copilot usage report to a version that takes a 28-day period and rejects 30. AEV now asks for 28 days and falls back to 30 on tenants still on the old version.
+- **Mail forwarding failed with "access denied" on interactive sign-in** ([#9](https://github.com/cloudwithusamah/AEV/issues/9)). Microsoft Graph only lets a signed-in person read their own inbox rules, even as a Global Administrator, so this check can only run with app-only sign-in. AEV now skips it on interactive sign-in and says why in a note, instead of reporting a failure. The External forwarding tile and CIS 6.2.1 show "n/a" rather than a misleading zero. README and docs/PERMISSIONS.md say so too.
+
+Thanks to livewire-it on GitHub for three precise reports.
+
 ## [1.4.1] - 2026-12-03
 
 ### Added
