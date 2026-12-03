@@ -125,7 +125,7 @@ jobs:
           for ($i = 0; $i -lt 150 -and -not (Test-Path $result); $i++) { Start-Sleep -Seconds 2 }
           if (-not (Test-Path $result)) { Get-Process AEV -ErrorAction SilentlyContinue | Format-Table Id, StartTime, Path; throw 'The packaged app did not finish its self-test within 5 minutes.' }
           Start-Sleep -Seconds 2
-          $lines = Get-Content $result
+          $lines = @(Get-Content $result)
           $lines | ForEach-Object { if ($_ -like 'FAIL*') { Write-Host "::error::$_" } else { Write-Host $_ } }
           if ("$($lines[0])" -notmatch '[1-9]\d* passed, 0 failed') { exit 1 }
           if ("$($lines[0])" -notmatch 'store edition') { Write-Host '::error::The self-test did not run as the Store edition'; exit 1 }
