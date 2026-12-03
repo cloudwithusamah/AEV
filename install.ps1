@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Downloads and installs the latest AEV (Azure Estate Viewer) release for the current user.
 .DESCRIPTION
