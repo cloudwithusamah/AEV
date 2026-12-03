@@ -47,4 +47,5 @@ jobs:
             dist/AEV-demo-report.html
             dist/AEV-demo-board.pdf
             dist/SHA256SUMS.txt
-            AEV.ps1
+            dist/AEV.ps1
+            install.ps1

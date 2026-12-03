@@ -93,6 +93,43 @@ The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with real
 
 **[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
 
+### Install with PowerShell
+
+**One line (recommended).** Downloads the latest `AEV.exe`, checks it against the release's SHA256 checksum, installs it for your account only (no admin rights) and adds a Start menu shortcut. Run it again at any time to update.
+
+```powershell
+irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 | iex
+```
+
+Prefer to read it first? [`install.ps1`](install.ps1) is short. Download it, read it, then run it:
+
+```powershell
+irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Desktop
+```
+
+**Install the script instead of the exe.** No SmartScreen prompt, and you run exactly the code you can read on GitHub:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1))) -Script -Desktop
+```
+
+**Just download it.** The latest release always has the same download links:
+
+```powershell
+# The exe
+Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/AEV.exe -OutFile AEV.exe
+Unblock-File .\AEV.exe
+
+# Or the script, run straight from PowerShell
+Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/AEV.ps1 -OutFile AEV.ps1
+powershell -ExecutionPolicy Bypass -File .\AEV.ps1
+
+# Check a download against the published checksums
+(Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/SHA256SUMS.txt).Content
+(Get-FileHash .\AEV.exe -Algorithm SHA256).Hash
+```
+
 ### Why does Windows warn me?
 
 New apps without a code-signing reputation can show **"Windows protected your PC"** (Microsoft Defender SmartScreen). Select **More info > Run anyway**, or run `AEV.ps1` directly from PowerShell instead.

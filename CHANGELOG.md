@@ -4,7 +4,12 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 
 ## [1.3.3] - 2026-12-03
 
+### Added
+- **Install with PowerShell.** `irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 | iex` downloads the latest release, verifies its SHA256 checksum, installs it for the current user and adds a Start menu shortcut. `-Script` installs AEV.ps1 instead of the exe, and `-Desktop` adds a desktop shortcut. Run it again to update.
+- `AEV.ps1` released on its own is now included in `SHA256SUMS.txt`, and `install.ps1` is attached to each release.
+
 ### Fixed
+- **No icon on AEV.exe.** Every size in the icon was PNG-compressed, which Windows Explorer often won't show for the small sizes it uses. The small sizes are now standard bitmaps, with PNG only at 256 px.
 - **AEV.exe couldn't load the Microsoft Graph module** on PCs with Windows' default PowerShell execution policy ("... Microsoft.Graph.Authentication.psm1 cannot be loaded because running scripts is disabled on this system"). AEV now allows scripts for its own process only, which needs no admin rights and changes nothing on the PC, and passes the same setting to the Azure sign-in helper. If Group Policy enforces a stricter policy, AEV explains what to ask IT for instead of showing a raw error.
 
 ## [1.3.2] - 2026-12-03
