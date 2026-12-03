@@ -9664,6 +9664,15 @@ function Get-PortfolioTenants {
     $curSeries = @(Get-DSeriesRaw 'HealthScore' | ForEach-Object { $_.Value })
     $curMetrics = $null
     try { $curMetrics = @($script:Model.History)[-1].Metrics } catch { }
+    # the open tenant shows what is on screen now (Azure findings and accepted risks included), not the last saved snapshot
+    $live = {
+        param($m)
+        $o = [ordered]@{}
+        if ($m) { foreach ($p in $m.PSObject.Properties) { $o[$p.Name] = $p.Value } }
+        try { $hl = $script:Model.Health; if ($null -ne $hl.Score) { $o['HealthScore'] = $hl.Score; $o['HighFindings'] = $hl.High; $o['MediumFindings'] = $hl.Medium; $o['PriorityFindings'] = [int]$hl.High + [int]$hl.Medium } } catch { }
+        [pscustomobject]$o
+    }
+    $curMetrics = & $live $curMetrics
     if ($script:Model.IsDemo) {
         $out.Add([pscustomobject]@{ Name = $script:Model.TenantName; TenantId = $script:Model.TenantId; Taken = $script:Model.Collected; Metrics = $curMetrics; Sets = $null; Series = $curSeries; Current = $true })
         $i = 0
@@ -9696,7 +9705,7 @@ function Get-PortfolioTenants {
             $nf = Join-Path $dir.FullName 'tenant.txt'
             if (Test-Path $nf) { $name = "$(Get-Content -Path $nf -TotalCount 1)".Trim() }
             else { $t = @($script:Settings.Tenants | Where-Object { "$($_.TenantId)" -eq $dir.Name })[0]; if ($t) { $name = "$($t.Name)" } }
-            $out.Add([pscustomobject]@{ Name = $name; TenantId = $dir.Name; Taken = $(try { [datetime]::Parse("$($last.Taken)") } catch { $files[-1].LastWriteTime }); Metrics = $last.Metrics; Sets = $last.Sets
+            $out.Add([pscustomobject]@{ Name = $name; TenantId = $dir.Name; Taken = $(try { [datetime]::Parse("$($last.Taken)") } catch { $files[-1].LastWriteTime }); Metrics = $(if ($dir.Name -eq "$($script:Model.TenantId)") { & $live $last.Metrics } else { $last.Metrics }); Sets = $last.Sets
                     Series = @($snaps | ForEach-Object { if ($null -ne $_.Metrics.HealthScore) { [double]$_.Metrics.HealthScore } }); Current = ($dir.Name -eq "$($script:Model.TenantId)") })
         } catch { }
     }
