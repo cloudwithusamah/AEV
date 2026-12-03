@@ -53,7 +53,7 @@ Most IT teams answer "how healthy is our tenant?" by clicking through half a doz
 | **Devices** | Intune compliance, stale and unencrypted devices, Windows 10 to 11 by release, **Defender for Endpoint coverage and exposure**, app install failures, update rings, Autopilot, **patch level by release**, BitLocker keys not escrowed, Teams Rooms health |
 | **Groups & Teams** | Group types, Teams, dynamic groups, ownerless Microsoft 365 groups |
 | **Apps & SSO** | Expiring app secrets and certificates, SAML signing-certificate expiry, **risky OAuth consents and application permissions**, stale and ownerless app registrations |
-| **Collaboration** | SharePoint/OneDrive external sharing, licensed shared mailboxes, mailboxes near quota, public and ownerless Teams, **mail forwarded externally**, sensitivity labels, DLP alerts |
+| **Collaboration** | SharePoint/OneDrive external sharing, licensed shared mailboxes, mailboxes near quota, public and ownerless Teams, **mail forwarded externally** (scheduled reports with app-only sign-in), sensitivity labels, DLP alerts |
 | **Service Health** | Open incidents and advisories, per-service status, Message centre deadlines |
 | **Usage & Storage** | Active users per workload, mailbox, OneDrive and SharePoint storage, sites with no recent activity, **Microsoft 365 Copilot adoption** |
 | **Azure** (optional) | Month-to-date cost, **6-month trend and forecast**, VMs stopped but still billed, Advisor, orphaned disks and IPs, Defender for Cloud, **Backup coverage**, **reservations and savings plans**, **Policy compliance**, **Key Vault expiry**, **tag hygiene**, **internet-exposed management ports** |
