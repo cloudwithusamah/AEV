@@ -6727,7 +6727,7 @@ function New-OverviewPage {
         [void]$ok.Children.Add($otx)
         [void]$ffList.Children.Add($ok)
     }
-    $ffCard = New-ChartCard 'Fix first' 'Click one for why it matters and how to fix it' $ffList $(if ($todo.Count -gt 4) { "All $($todo.Count)" } else { 'Actions' }) 'Actions'
+    $ffCard = New-ChartCard 'Fix first' 'Click one for the fix' $ffList $(if ($todo.Count -gt 4) { "All $($todo.Count)" } else { 'Actions' }) 'Actions'
     $rowA = New-ColumnsGrid @($hero, $ffCard) @(1.5, 1)
     $rowA.Margin = (New-Thickness 0 0 12 16)
     [void]$stack.Children.Add($rowA)
@@ -6746,7 +6746,21 @@ function New-OverviewPage {
         $t = @($Page.Tiles | Where-Object { $_ -and $_.Title -eq $name }) | Select-Object -First 1
         if ($t) { [void]$wrap.Children.Add((New-TileElement $t 'Overview')) }
     }
-    [void]$stack.Children.Add($wrap)
+    # first six tiles by default: a first screen, not a wall of numbers
+    $tileBox = [Windows.Controls.StackPanel]::new()
+    [void]$tileBox.Children.Add($wrap)
+    if ($wrap.Children.Count -gt 6) {
+        if (-not $script:OvAllTiles) { for ($ti = 6; $ti -lt $wrap.Children.Count; $ti++) { $wrap.Children[$ti].Visibility = 'Collapsed' } }
+        $more = New-ButtonWithIcon $(if ($script:OvAllTiles) { 0xE70E } else { 0xE70D }) $(if ($script:OvAllTiles) { 'Show fewer' } else { "Show all $($wrap.Children.Count) tiles" }) 'SubtleButton'
+        $more.HorizontalAlignment = 'Left'; $more.Margin = (New-Thickness 0 0 0 12); $more.Tag = $wrap
+        $more.Add_Click({
+                $script:OvAllTiles = -not $script:OvAllTiles
+                $wp = $this.Tag
+                for ($ti = 6; $ti -lt $wp.Children.Count; $ti++) { $wp.Children[$ti].Visibility = $(if ($script:OvAllTiles) { 'Visible' } else { 'Collapsed' }) }
+                try { $this.Content.Children[0].Text = [string][char]$(if ($script:OvAllTiles) { 0xE70E } else { 0xE70D }); $this.Content.Children[1].Text = $(if ($script:OvAllTiles) { 'Show fewer' } else { "Show all $($wp.Children.Count) tiles" }) } catch { }
+            })
+        [void]$tileBox.Children.Add($more)
+    }
 
     # ---- Row B: charts ------------------------------------------------------------------------
     $ssChart = New-LineChart $m.Charts.SecureScore 176 'Chart1' '%' $null $null 'Secure Score history is not available for this account.'
@@ -6852,6 +6866,7 @@ function New-OverviewPage {
     $rowC = New-ColumnsGrid @($prioCard, $chgCard) @(1, 1)
     $rowC.Margin = (New-Thickness 0 0 12 16)
     [void]$stack.Children.Add($rowC)
+    [void]$stack.Children.Add($tileBox)
     [void]$stack.Children.Add($rowB)
 
     # ---- data gaps banner + sections -----------------------------------------------------------------
