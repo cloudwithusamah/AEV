@@ -3090,7 +3090,7 @@ $CollectorScript = {
 
         # ---- health score and chart data -------------------------------------------------------------
         $lowCount = @($findingRows | Where-Object { $_.Severity -eq 'Low' }).Count
-        $healthScore = [math]::Max(0, 100 - (10 * $high) - (3 * $med) - $lowCount)
+        $healthScore = Get-AevHealthScore $high $med $lowCount
         $chartSecureScore = @(foreach ($sc in ($scores | Sort-Object { ConvertTo-DateSafe $_.createdDateTime })) {
                 $dt = ConvertTo-DateSafe $sc.createdDateTime
                 if ($dt -and $sc.maxScore) { [pscustomobject]@{ Label = $dt.ToString('d MMM'); Value = (Get-Pct $sc.currentScore $sc.maxScore) } }
@@ -3245,6 +3245,7 @@ $CollectorScript = {
                     }
                     $label = if ($sk -eq 'Findings') { if ($pair.Verb -eq 'added') { 'New issue' } else { 'Issue resolved' } } else { "$($info[1]) $($pair.Verb)" }
                     foreach ($it in ($items | Select-Object -First 12)) {
+                        if ($sk -eq 'Findings') { $real = @($findingRows | Where-Object { ($_.Finding -replace '\d+(\.\d+)?', 'N') -eq "$it" } | Select-Object -First 1); if ($real.Count) { $it = "$($real[0].Finding)" } }
                         $changeList.Add([pscustomobject]@{ Area = $info[0]; Change = $label; Detail = $it; From = ''; To = ''; Delta = ''; Impact = $impact; _Order = 1 })
                     }
                     if ($items.Count -gt 12) {
@@ -3882,6 +3883,13 @@ function Invoke-AevHeadless {
 # ---------------------------------------------------------------------------------------------
 # v1.4 shared (app and headless): settings shapes, row lookups, branding, webhooks, credentials report
 # ---------------------------------------------------------------------------------------------
+function Get-AevHealthScore {
+    # 100 with nothing to fix, falling on a curve so that a tenant with a long list still moves
+    # when something is fixed (the old straight-line score sat at 0 for any busy tenant).
+    param([int]$High, [int]$Medium, [int]$Low)
+    $penalty = (10 * $High) + (3 * $Medium) + $Low
+    [int][math]::Round(100 / (1 + ($penalty / 100)))
+}
 function ConvertTo-AevHash {
     param($Value)
     $h = @{}
@@ -9234,24 +9242,28 @@ function New-DashboardsPage {
     $root.Margin = (New-Thickness 30 22 24 18)
     foreach ($h in 'Auto', 'Auto', '*') { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = $(if ($h -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }); [void]$root.RowDefinitions.Add($rd) }
     # header
-    $head = [Windows.Controls.DockPanel]::new()
-    $tv = New-ButtonWithIcon 0xE7F4 'TV mode' 'AccentButton'; $tv.ToolTip = 'Full-screen wallboard that cycles through every dashboard (F11)'
-    $tv.Add_Click({ Show-TvMode })
-    [Windows.Controls.DockPanel]::SetDock($tv, 'Right'); [void]$head.Children.Add($tv)
-    $snap = New-ButtonWithIcon 0xE722 'Save as image' 'SubtleButton'; $snap.Margin = (New-Thickness 0 0 8 0); $snap.ToolTip = 'Save the current dashboard as a PNG'
-    $snap.Add_Click({ Save-DashboardImage })
-    [Windows.Controls.DockPanel]::SetDock($snap, 'Right'); [void]$head.Children.Add($snap)
-    try { Add-DashHeaderExtras $head } catch { Write-AevLog "Dashboard header: $($_.Exception.Message)" }
-    $ttl = [Windows.Controls.StackPanel]::new()
+    $head = [Windows.Controls.Grid]::new()
+    foreach ($w in 'Auto', '*') { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = $(if ($w -eq '*') { [Windows.GridLength]::new(1, 'Star') } else { [Windows.GridLength]::Auto }); [void]$head.ColumnDefinitions.Add($cd) }
+    $ttl = [Windows.Controls.StackPanel]::new(); $ttl.Margin = (New-Thickness 0 0 16 0)
     [void]$ttl.Children.Add((New-Text 'Dashboards' 28 'TextPrimary' 'SemiBold' -Display))
     $script:DashSub = New-Text $DashBoards[$script:DashBoard].Sub 13 'TextSecondary'
     [void]$ttl.Children.Add($script:DashSub)
     [void]$head.Children.Add($ttl)
+    # actions wrap onto a second line on a narrow window instead of covering the title
+    $acts = [Windows.Controls.WrapPanel]::new(); $acts.HorizontalAlignment = 'Right'; $acts.VerticalAlignment = 'Center'
+    try { Add-DashHeaderExtras $acts } catch { Write-AevLog "Dashboard header: $($_.Exception.Message)" }
+    $snap = New-ButtonWithIcon 0xE722 'Save as image' 'SubtleButton'; $snap.Margin = (New-Thickness 0 2 8 2); $snap.ToolTip = 'Save the current dashboard as a PNG'
+    $snap.Add_Click({ Save-DashboardImage })
+    [void]$acts.Children.Add($snap)
+    $tv = New-ButtonWithIcon 0xE7F4 'TV mode' 'AccentButton'; $tv.Margin = (New-Thickness 0 2 0 2); $tv.ToolTip = 'Full-screen wallboard that cycles through every dashboard (F11)'
+    $tv.Add_Click({ Show-TvMode })
+    [void]$acts.Children.Add($tv)
+    [Windows.Controls.Grid]::SetColumn($acts, 1); [void]$head.Children.Add($acts)
     [void]$root.Children.Add($head)
     # tabs (segmented control)
     $seg = [Windows.Controls.Border]::new(); $seg.CornerRadius = [Windows.CornerRadius]::new(10); $seg.Padding = (New-Thickness 4 4 4 4); $seg.Margin = (New-Thickness 0 14 0 8); $seg.HorizontalAlignment = 'Left'
     Set-Res $seg ([Windows.Controls.Border]::BackgroundProperty) 'NeutralSoft'
-    $tabs = [Windows.Controls.StackPanel]::new(); $tabs.Orientation = 'Horizontal'
+    $tabs = [Windows.Controls.WrapPanel]::new()
     $script:DashTabs = @{}
     foreach ($k in $DashBoards.Keys) {
         $b = New-ButtonWithIcon $DashBoards[$k].Glyph $k $(if ($k -eq $script:DashBoard) { 'AccentButton' } else { 'SubtleButton' })
@@ -9415,14 +9427,14 @@ function Update-RiskAcceptance {
     $h = @($sec.Rows | Where-Object { $_.Severity -eq 'High' }).Count
     $m = @($sec.Rows | Where-Object { $_.Severity -eq 'Medium' }).Count
     $l = @($sec.Rows | Where-Object { $_.Severity -eq 'Low' }).Count
-    try { $Model.Health.High = $h; $Model.Health.Medium = $m; $Model.Health.Low = $l; $Model.Health.Score = [math]::Max(0, 100 - (10 * $h) - (3 * $m) - $l) } catch { }
+    try { $Model.Health.High = $h; $Model.Health.Medium = $m; $Model.Health.Low = $l; $Model.Health.Score = Get-AevHealthScore $h $m $l } catch { }
 }
 
 function New-MiniTable {
     # A light read-only table for cards: header row, text cells, status-style pills for known words.
-    param($Rows, [string[]]$Cols, [int]$Max = 12, [hashtable]$Headers = @{})
+    param($Rows, [string[]]$Cols, [int]$Max = 12, [hashtable]$Headers = @{}, [double[]]$Widths = @())
     $g = [Windows.Controls.Grid]::new()
-    foreach ($c in $Cols) { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = [Windows.GridLength]::new(1, 'Star'); [void]$g.ColumnDefinitions.Add($cd) }
+    for ($ci = 0; $ci -lt $Cols.Count; $ci++) { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = [Windows.GridLength]::new($(if ($Widths.Count -gt $ci) { $Widths[$ci] } else { 1 }), 'Star'); [void]$g.ColumnDefinitions.Add($cd) }
     $rows = @($Rows | Select-Object -First $Max)
     for ($r = 0; $r -le $rows.Count; $r++) { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = [Windows.GridLength]::Auto; [void]$g.RowDefinitions.Add($rd) }
     for ($c = 0; $c -lt $Cols.Count; $c++) {
@@ -9534,6 +9546,7 @@ function Show-FindingDialog {
     $fTicket = New-DialogField 'Ticket reference or link' "$($a.Ticket)" ''
     $fNotes = New-DialogField 'Notes' "$($a.Notes)" ''
     $status = New-Combo @('Open', 'In progress', 'Blocked', 'Done') ([math]::Max(0, [array]::IndexOf(@('Open', 'In progress', 'Blocked', 'Done'), "$($a.Status)"))) 200
+    $status.HorizontalAlignment = 'Left'
     foreach ($x in $fOwner.Panel, $fDue.Panel, (New-LabeledControl 'Status' $status), $fTicket.Panel, $fNotes.Panel) { [void]$body.Children.Add($x) }
     $sep = [Windows.Controls.Border]::new(); $sep.Height = 1; $sep.Margin = (New-Thickness 0 12 0 10); Set-Res $sep ([Windows.Controls.Border]::BackgroundProperty) 'CardBorder'
     [void]$body.Children.Add($sep)
@@ -9583,7 +9596,7 @@ function New-ActionsPage {
     # What changed since the last refresh
     $changes = @($script:Model.Changes | Where-Object { $_ } | Select-Object -First 6)
     if ($changes.Count) {
-        $cc = New-ChartCard 'What changed' "Since the previous refresh$(if ($script:Model.PreviousSnapshot) { " ($(([datetime]$script:Model.PreviousSnapshot).ToString('d MMM HH:mm')))" })" (New-MiniTable $changes @('Impact', 'Area', 'Change', 'Detail', 'Delta') 6) 'All changes' 'Changes'
+        $cc = New-ChartCard 'What changed' "Since the previous refresh$(if ($script:Model.PreviousSnapshot) { " ($(([datetime]$script:Model.PreviousSnapshot).ToString('d MMM HH:mm')))" })" (New-MiniTable $changes @('Impact', 'Area', 'Change', 'Detail', 'Delta') 6 @{} @(0.9, 0.9, 1.4, 2.8, 0.6)) 'All changes' 'Changes'
         $cc.Margin = (New-Thickness 0 4 0 16); [void]$body.Children.Add($cc)
     }
 
@@ -9621,7 +9634,7 @@ function New-ActionsPage {
     $rc = New-Card (New-Thickness 18 14 18 14); $rc.Margin = (New-Thickness 0 10 0 0)
     if ($reg.Count) {
         $rsp = [Windows.Controls.StackPanel]::new()
-        [void]$rsp.Children.Add((New-MiniTable $reg @('WasSeverity', 'Finding', 'Reason', 'AcceptedBy', 'ReviewBy') 40 @{ WasSeverity = 'Severity'; AcceptedBy = 'Accepted by'; ReviewBy = 'Review by' }))
+        [void]$rsp.Children.Add((New-MiniTable $reg @('WasSeverity', 'Finding', 'Reason', 'AcceptedBy', 'ReviewBy') 40 @{ WasSeverity = 'Severity'; AcceptedBy = 'Accepted by'; ReviewBy = 'Review by' } @(0.8, 2.4, 2, 1, 0.9)))
         [void]$rsp.Children.Add((New-Text 'To withdraw an acceptance, find it in Overview > Health checks (it shows as Info), or let its review date pass.' 12 'TextTertiary' -Wrap))
         $rw = [Windows.Controls.WrapPanel]::new(); $rw.Margin = (New-Thickness 0 8 0 0)
         foreach ($x in $reg) { $b = New-ButtonWithIcon 0xE7A7 "Withdraw: $(if ($x.Finding.Length -gt 46) { $x.Finding.Substring(0, 46) + '...' } else { $x.Finding })" 'SubtleButton'; $b.Tag = $x._F; $b.Margin = (New-Thickness 0 0 8 6); $b.Add_Click({ $script:Settings.Risk.Remove((Get-FindingKey $this.Tag)); Save-AevSettings; try { Show-Model $script:Model } catch { }; Show-Toast 'Risk acceptance withdrawn' 'Info' }); [void]$rw.Children.Add($b) }
@@ -9711,7 +9724,7 @@ function Update-PortfolioCompare {
             }
             [pscustomobject]@{ Measure = $MetricInfo[$k][0]; A = (Format-MetricValue $va $k); B = (Format-MetricValue $vb $k); Verdict = $verdict }
         }
-        $script:PfCompareHost.Content = New-MiniTable @($rows) @('Measure', 'A', 'B', 'Verdict') 40 @{ A = $a.Name; B = $b.Name; Verdict = "$($a.Name) is" }
+        $script:PfCompareHost.Content = New-MiniTable @($rows) @('Measure', 'A', 'B', 'Verdict') 40 @{ A = $a.Name; B = $b.Name; Verdict = "$($a.Name) is" } @(1.6, 1.2, 1.2, 1)
     } catch { Write-AevLog "Portfolio compare: $($_.Exception.Message)" }
 }
 function Update-PortfolioDrift {
@@ -9755,26 +9768,27 @@ function New-PortfolioPage {
     [void]$stats.Children.Add((New-StatCard 'Stale' "$stale" 'not refreshed for 7 days' $(if ($stale) { 'Warn' } else { 'Good' })))
     [void]$body.Children.Add($stats)
 
-    $cols = @(@('Tenant', 2.4), @('Health', 0.8), @('Secure Score', 1), @('High', 0.6), @('Medium', 0.7), @('MFA coverage', 1), @('Compliance', 1), @('Trend', 1.1), @('Refreshed', 1.2), @('', 0.9))
+    $cols = @(@('Tenant', 2.6), @('Health', 0.8), @('Secure', 0.9), @('High', 0.6), @('Med', 0.6), @('MFA', 0.8), @('Devices', 0.9), @('Trend', 1), @('Seen', 1), @('', 1))
+    $tips = @('', 'AEV health score out of 100', 'Microsoft Secure Score', 'High findings', 'Medium findings', 'Members covered by an MFA policy', 'Device compliance', 'Health score over time', 'When AEV last refreshed this tenant', '')
     $grid = [Windows.Controls.Grid]::new()
     foreach ($c in $cols) { $cd = [Windows.Controls.ColumnDefinition]::new(); $cd.Width = [Windows.GridLength]::new($c[1], 'Star'); [void]$grid.ColumnDefinitions.Add($cd) }
     for ($r = 0; $r -le $ts.Count; $r++) { $rd = [Windows.Controls.RowDefinition]::new(); $rd.Height = [Windows.GridLength]::Auto; [void]$grid.RowDefinitions.Add($rd) }
-    for ($c = 0; $c -lt $cols.Count; $c++) { $h = New-Text $cols[$c][0] 12 'TextTertiary' 'SemiBold'; $h.Margin = (New-Thickness 0 0 8 10); [Windows.Controls.Grid]::SetColumn($h, $c); [void]$grid.Children.Add($h) }
+    for ($c = 0; $c -lt $cols.Count; $c++) { $h = New-Text $cols[$c][0] 12 'TextTertiary' 'SemiBold'; $h.Margin = (New-Thickness 0 0 8 10); if ($tips[$c]) { $h.ToolTip = $tips[$c] }; [Windows.Controls.Grid]::SetColumn($h, $c); [void]$grid.Children.Add($h) }
     $ri = 1
     foreach ($t in ($ts | Sort-Object { [double](Get-RowValue $_.Metrics 'HealthScore') })) {
         $hs = Get-RowValue $t.Metrics 'HealthScore'
         $cells = @(
-            $(New-Text "$($t.Name)$(if ($t.Current) { '  (open now)' })" 14 'TextPrimary' 'SemiBold'),
+            $(& { $n = New-Text "$($t.Name)" 14 'TextPrimary' 'SemiBold'; $n.TextTrimming = 'CharacterEllipsis'; $n.ToolTip = "$($t.Name)$(if ($t.Current) { ' (open now)' })"; $n }),
             $(New-Text (Format-MetricValue $hs 'HealthScore') 20 $(if ($null -eq $hs) { 'TextTertiary' } elseif ([double]$hs -ge 80) { 'Good' } elseif ([double]$hs -ge 60) { 'Warn' } else { 'Bad' }) 'SemiBold' -Display),
             $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'SecureScorePct') 'SecureScorePct') 14),
             $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'HighFindings') 'x') 14 $(if ([double](Get-RowValue $t.Metrics 'HighFindings') -gt 0) { 'Bad' } else { 'TextPrimary' }) 'SemiBold'),
             $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'MediumFindings') 'x') 14),
             $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'CaMfaCoveragePct') 'CaMfaCoveragePct') 14),
             $(New-Text (Format-MetricValue (Get-RowValue $t.Metrics 'DeviceCompliancePct') 'DeviceCompliancePct') 14),
-            $(if (@($t.Series).Count -ge 2) { New-Sparkline @($t.Series) 90 26 'Accent' } else { New-Text 'no history' 12 'TextTertiary' }),
-            $(New-Text $t.Taken.ToString('d MMM HH:mm') 13 $(if ($t.Taken -lt (Get-Date).AddDays(-7)) { 'Warn' } else { 'TextSecondary' }))
+            $(if (@($t.Series).Count -ge 2) { New-Sparkline @($t.Series) 52 24 'Accent' } else { New-Text 'no history' 12 'TextTertiary' }),
+            $(& { $x = New-Text $t.Taken.ToString('d MMM') 13 $(if ($t.Taken -lt (Get-Date).AddDays(-7)) { 'Warn' } else { 'TextSecondary' }); $x.ToolTip = $t.Taken.ToString('d MMM yyyy HH:mm'); $x })
         )
-        for ($c = 0; $c -lt $cells.Count; $c++) { $cells[$c].VerticalAlignment = 'Center'; $cells[$c].HorizontalAlignment = 'Left'; $cells[$c].Margin = (New-Thickness 0 9 8 9); [Windows.Controls.Grid]::SetColumn($cells[$c], $c); [Windows.Controls.Grid]::SetRow($cells[$c], $ri); [void]$grid.Children.Add($cells[$c]) }
+        for ($c = 0; $c -lt $cells.Count; $c++) { $cells[$c].VerticalAlignment = 'Center'; if ($c -gt 0) { $cells[$c].HorizontalAlignment = 'Left' }; $cells[$c].Margin = (New-Thickness 0 9 8 9); [Windows.Controls.Grid]::SetColumn($cells[$c], $c); [Windows.Controls.Grid]::SetRow($cells[$c], $ri); [void]$grid.Children.Add($cells[$c]) }
         if (-not $t.Current -and -not $script:Model.IsDemo) {
             $b = New-ButtonWithIcon 0xE8AB 'Open' 'StandardButton'; $b.Tag = $t.TenantId; $b.VerticalAlignment = 'Center'; $b.HorizontalAlignment = 'Left'; $b.ToolTip = 'Sign in to this tenant'
             $b.Add_Click({ $id = [string]$this.Tag; $sv = @($script:Settings.Tenants | Where-Object { "$($_.TenantId)" -eq $id })[0]; Switch-Tenant $id $(if ($sv) { "$($sv.ClientId)" } else { '' }) })
@@ -9960,7 +9974,7 @@ function Export-CredentialReport {
     } catch { Show-Error $_ }
 }
 function New-InsightsPage {
-    $shell = New-PageShell 'Insights' 'Analysis across identity, cost and access - what an auditor or attacker would notice first'
+    $shell = New-PageShell 'Insights' 'What an auditor or an attacker would notice first'
     $body = $shell.Body
     $add = { param($Card) $Card.Margin = (New-Thickness 0 0 0 16); [void]$body.Children.Add($Card) }
     $safe = { param([string]$Title, [scriptblock]$Build) try { & $Build } catch { Write-AevLog "Insights '$Title': $($_.Exception.Message) $(Get-ErrorDetail $_)"; & $add (New-ChartCard $Title 'Could not be worked out from this data' (New-Text "$($_.Exception.Message)" 12.5 'TextSecondary' -Wrap)) } }
@@ -9973,7 +9987,7 @@ function New-InsightsPage {
     }
     & $safe 'Conditional Access gap analysis' {
         $gaps = @(Get-CaGapRows)
-        $c = if ($gaps.Count) { New-MiniTable $gaps @('Result', 'Control', 'Detail') 20 } else { New-Text 'No Conditional Access policies were returned. This needs Entra ID P1 and permission to read policies.' 13 'TextSecondary' -Wrap }
+        $c = if ($gaps.Count) { New-MiniTable $gaps @('Result', 'Control', 'Detail') 20 @{} @(0.6, 1.5, 2.6) } else { New-Text 'No Conditional Access policies were returned. This needs Entra ID P1 and permission to read policies.' 13 'TextSecondary' -Wrap }
         if ($gaps.Count) { $c.ColumnDefinitions[0].Width = [Windows.GridLength]::new(0.5, 'Star'); $c.ColumnDefinitions[1].Width = [Windows.GridLength]::new(1.4, 'Star'); $c.ColumnDefinitions[2].Width = [Windows.GridLength]::new(3, 'Star') }
         $pass = @($gaps | Where-Object { $_.Result -eq 'Pass' }).Count
         & $add (New-ChartCard 'Conditional Access gap analysis' $(if ($gaps.Count) { "$pass of $($gaps.Count) recommended controls are in place" } else { 'Measured against Microsoft''s recommended policy templates' }) $c 'Policies' 'Identity')
@@ -9988,14 +10002,14 @@ function New-InsightsPage {
             foreach ($band in @(@('Healthy', 'Good'), @('Needs attention', 'Warn'), @('At risk', 'Bad'))) { [void]$st.Children.Add((New-StatCard $band[0] "$(@($hy | Where-Object { $_.Band -eq $band[0] }).Count)" 'enabled members' $band[1])) }
             [void]$sp.Children.Add($st)
             $worst = @($hy | Where-Object { $_.Score -lt 80 } | Sort-Object Score | Select-Object -First 12)
-            if ($worst.Count) { [void]$sp.Children.Add((New-MiniTable $worst @('Band', 'Name', 'Score', 'Issues') 12)) }
+            if ($worst.Count) { [void]$sp.Children.Add((New-MiniTable $worst @('Band', 'Name', 'Score', 'Issues') 12 @{} @(1.2, 1.4, 0.5, 2.4))) }
             & $add (New-ChartCard 'Identity hygiene score' 'Every enabled member scored on MFA, policy coverage, activity and risk. Lowest first.' $sp 'Users' 'Users')
         }
     }
     & $safe 'Licence optimiser' {
         $lo = @(Get-LicenceOptimiser | Sort-Object _Monthly -Descending)
         $total = ($lo | Measure-Object _Monthly -Sum).Sum
-        $c = if ($lo.Count) { New-MiniTable $lo @('Licence', 'ReclaimNow', 'Unassigned', 'Monthly', 'Annual', 'Advice') 15 @{ ReclaimNow = 'Reclaim now'; Monthly = 'Saves a month'; Annual = 'Saves a year' } } else { New-Text 'Every paid licence is assigned to an active account. Nothing to reclaim.' 13 'Good' }
+        $c = if ($lo.Count) { New-MiniTable $lo @('Licence', 'ReclaimNow', 'Unassigned', 'Monthly', 'Annual', 'Advice') 15 @{ ReclaimNow = 'Reclaim'; Unassigned = 'Spare'; Monthly = 'A month'; Annual = 'A year' } @(1.6, 0.7, 0.6, 0.8, 0.8, 3) } else { New-Text 'Every paid licence is assigned to an active account. Nothing to reclaim.' 13 'Good' }
         & $add (New-ChartCard 'Licence optimiser' $(if ($total) { 'Up to {0}{1:N0} a month ({0}{2:N0} a year) if you act on all of this' -f $script:Model.Currency, $total, ($total * 12) } else { 'Licences on disabled or inactive accounts, and seats nobody is using' }) $c 'Licences' 'Licences')
     }
     & $safe 'Azure cost anomalies' {
@@ -10128,17 +10142,18 @@ function Remove-CurrentBoard {
     Save-AevSettings; Register-CustomBoards; Update-CustomPage 'Dashboards'
 }
 function Add-DashHeaderExtras {
-    param($Head)
-    $mk = { param($Glyph, $Text, $Tip, $Action) $b = New-ButtonWithIcon $Glyph $Text 'SubtleButton'; $b.Margin = (New-Thickness 0 0 8 0); $b.ToolTip = $Tip; $b.Tag = $Action; $b.Add_Click({ try { & $this.Tag } catch { Show-Error $_ } }); [Windows.Controls.DockPanel]::SetDock($b, 'Right'); [void]$Head.Children.Add($b) }
-    & $mk 0xE72D 'Share' 'Save an interactive web page of the estate that anyone can open - no AEV needed' { Export-DashboardHtml }
-    & $mk 0xE74D '' 'Delete this board (your own boards only)' { Remove-CurrentBoard }
-    & $mk 0xE710 'New board' 'Build your own dashboard from any of the widgets' { Show-BoardBuilder }
+    # Left to right: time range, new board, delete board, share.
+    param($Panel)
     $ranges = @(@('All history', 0), @('Last 7 days', 7), @('Last 30 days', 30), @('Last 90 days', 90))
     $cur = 0; try { $cur = [int]$script:Settings.DashRange } catch { }
     $cb = New-Combo @($ranges | ForEach-Object { $_[0] }) ([math]::Max(0, [array]::IndexOf(@(0, 7, 30, 90), $cur))) 140
-    $cb.Margin = (New-Thickness 0 0 8 0); $cb.VerticalAlignment = 'Center'; $cb.ToolTip = 'Time range for trend lines and sparklines'
+    $cb.Margin = (New-Thickness 0 2 8 2); $cb.VerticalAlignment = 'Center'; $cb.ToolTip = 'Time range for trend lines and sparklines'
     $cb.Add_SelectionChanged({ $script:Settings.DashRange = @(0, 7, 30, 90)[[math]::Max(0, $this.SelectedIndex)]; Save-AevSettings; Switch-Dashboard $script:DashBoard })
-    [Windows.Controls.DockPanel]::SetDock($cb, 'Right'); [void]$Head.Children.Add($cb)
+    [void]$Panel.Children.Add($cb)
+    $mk = { param($Glyph, $Text, $Tip, $Action) $b = New-ButtonWithIcon $Glyph $Text 'SubtleButton'; $b.Margin = (New-Thickness 0 2 8 2); $b.ToolTip = $Tip; $b.Tag = $Action; $b.Add_Click({ try { & $this.Tag } catch { Show-Error $_ } }); [void]$Panel.Children.Add($b) }
+    & $mk 0xE710 'New board' 'Build your own dashboard from any of the widgets' { Show-BoardBuilder }
+    & $mk 0xE74D '' 'Delete this board (your own boards only)' { Remove-CurrentBoard }
+    & $mk 0xE72D 'Share' 'Save an interactive web page of the estate that anyone can open - no AEV needed' { Export-DashboardHtml }
 }
 function ConvertTo-DashboardHtml {
     param($m)
@@ -10308,7 +10323,7 @@ function Show-SetupCheck {
     $bad = @($checks | Where-Object { $_.Result -eq 'Gap' }).Count
     [void]$body.Children.Add((New-InfoBar $(if ($bad) { 'Bad' } else { 'Good' }) $(if ($bad) { "$bad thing(s) need fixing" } else { 'Everything AEV needs is in place' }) 'Copy the diagnostics and paste them into a GitHub issue if you need help. Tenant IDs, email addresses, your user name and PC name are removed.'))
     $sv = [Windows.Controls.ScrollViewer]::new(); $sv.MaxHeight = 360; $sv.VerticalScrollBarVisibility = 'Auto'; $sv.Margin = (New-Thickness 0 12 0 0)
-    $t = New-MiniTable $checks @('Result', 'Check', 'Detail') 30
+    $t = New-MiniTable $checks @('Result', 'Check', 'Detail') 30 @{} @(0.6, 1.6, 2.6)
     try { $t.ColumnDefinitions[0].Width = [Windows.GridLength]::new(0.5, 'Star'); $t.ColumnDefinitions[2].Width = [Windows.GridLength]::new(2.2, 'Star') } catch { }
     $sv.Content = $t; [void]$body.Children.Add($sv)
     $script:DialogState = @{ Checks = $checks }
@@ -10908,7 +10923,7 @@ function Invoke-AevSelfTest {
         Test-AevStep "page exists: $k" { if (-not $script:Pages.ContainsKey($k)) { throw 'page was not built' } }
         Test-AevStep "page shows: $k" { Show-Page $k; $Ui.PageHost.UpdateLayout() }
     }
-    foreach ($n in 'Actions', 'Insights', 'Portfolio', 'Dashboards') { Test-AevStep "builds cleanly: $n" { $el = switch ($n) { 'Actions' { New-ActionsPage } 'Insights' { New-InsightsPage } 'Portfolio' { New-PortfolioPage } 'Dashboards' { New-DashboardsPage } }; if (-not $el) { throw 'returned nothing' } } }
+    foreach ($n in 'Actions', 'Insights', 'Portfolio', 'Dashboards') { Test-AevStep "builds cleanly: $n" { $el = switch ($n) { 'Actions' { New-ActionsPage } 'Insights' { New-InsightsPage } 'Portfolio' { New-PortfolioPage } 'Dashboards' { New-DashboardsPage } }; $script:Pages[$n] = $el; if (-not $el) { throw 'returned nothing' } } }
     foreach ($b in @($DashBoards.Keys)) {
         $i = 0
         foreach ($w in @(& $DashBoards[$b].Widgets)) { $i++; $script:StW = $w; Test-AevStep "widget: $b / $($w[4])" { $w = $script:StW; $c = if ($w.Count -gt 8) { & $w[6] $w[8] } else { & $w[6] }; if (-not $c) { throw 'no content' } } }
@@ -10957,11 +10972,11 @@ function Invoke-AevSelfTest {
     Test-AevStep 'webhook payloads (no channels set)' { $r = @(Send-AevWebhooks 'x' @('y')); if ($r.Count) { throw 'sent with no channels configured' } }
     Test-AevStep 'compare and drift' { Show-Page 'Portfolio'; $script:PfB.SelectedIndex = 2; $script:PfBase.SelectedIndex = 1; if (-not $script:PfCompareHost.Content -or -not $script:PfDriftHost.Content) { throw 'compare or drift did not render' } }
     foreach ($pg in 'Overview', 'Actions', 'Insights', 'Portfolio') {
-        Show-Page $pg; Save-AevShot "page-$pg"
+        Select-Page $pg; Show-Page $pg; Save-AevShot "page-$pg"
         try { $sv = $script:Pages[$pg]; if ($sv -is [Windows.Controls.ScrollViewer] -and $pg -ne 'Overview') { foreach ($off in 800, 1600, 2400) { if ($sv.ScrollableHeight -ge ($off - 700)) { $sv.ScrollToVerticalOffset($off); Save-AevShot "page-$pg-$off" } }; $sv.ScrollToVerticalOffset(0) } } catch { }
     }
-    Show-Page 'Dashboards'
-    foreach ($b in 'Executive', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
+    Select-Page 'Dashboards'; Show-Page 'Dashboards'
+    foreach ($b in 'Executive', 'Security', 'Cost', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
     try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
     try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
     try { Show-GlobalSearch; $Ui.SearchBox.Text = '>'; Update-GlobalSearch; Save-AevShot 'palette'; Hide-GlobalSearch } catch { }
