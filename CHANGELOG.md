@@ -2,7 +2,7 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
-## [1.4.0] - unreleased
+## [1.4.0] - 2026-12-03
 
 The biggest release so far. Three new pages, live dashboards, and the features people asked for on Reddit and GitHub.
 
