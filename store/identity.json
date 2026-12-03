@@ -1,0 +1,7 @@
+{
+  "_comment": "Copy these four values from Partner Center > your app > Product management > Product identity. They are public (they end up inside every package), not secrets. DisplayName must be a name you reserved for the app.",
+  "Name": "CHANGE-ME.AEV",
+  "Publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "PublisherDisplayName": "CHANGE-ME",
+  "DisplayName": "AEV"
+}

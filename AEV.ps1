@@ -127,9 +127,31 @@ foreach ($fx in $Format) { if ($fx -notin 'Html', 'Pdf', 'Xlsx', 'Csv', 'Json', 
 if ($MailTo) { $MailTo = @($MailTo | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
 
+# Microsoft Store edition: AEV runs from a package under WindowsApps. Updates come from the Store,
+# and the PowerShell modules it needs ship inside the package, so nothing is downloaded or installed
+# at run time. A Modules folder beside AEV is used whenever it exists (the Store package has one).
+$script:AppDir = [IO.Path]::GetDirectoryName($SelfPath)
+$script:IsStore = ($SelfPath -like '*\WindowsApps\*')
+$script:BundledModules = Join-Path $script:AppDir 'Modules'
+if (Test-Path $script:BundledModules) { $env:PSModulePath = "$($script:BundledModules);$env:PSModulePath" } else { $script:BundledModules = $null }
+function Get-AevRealPath {
+    # A packaged app's writes under AppData are redirected into the package's own folder. Programs
+    # outside the package (Notepad, Explorer) need the real location to see the same file.
+    param([string]$Path)
+    if (-not $script:IsStore -or -not $Path) { return $Path }
+    try {
+        $full = Split-Path $script:AppDir -Leaf; $parts = $full -split '_'
+        if ($parts.Count -ge 5 -and $Path.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) {
+            $real = Join-Path (Join-Path $env:LOCALAPPDATA "Packages\$($parts[0])_$($parts[-1])\LocalCache\Roaming") $Path.Substring($env:APPDATA.Length).TrimStart('\')
+            if (Test-Path $real) { return $real }
+        }
+    } catch { }
+    $Path
+}
+
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.0'
+$AppVersion  = '1.4.1'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -7553,6 +7575,7 @@ function Switch-Tenant {
 $script:UpdateSync = $null
 function Start-UpdateCheck {
     param([switch]$Manual)
+    if ($script:IsStore) { if ($Manual) { $Ui.UpdateText.Text = 'This is the Microsoft Store edition. Updates arrive through the Store automatically.' }; return }
     if ($RepoUrl -match '<|>') { if ($Manual) { $Ui.UpdateText.Text = 'Update checks are turned off in this build (no repository configured).' }; return }
     if ($RepoUrl -notmatch 'github\.com/([^/]+)/([^/]+?)/?$') { return }
     $api = "https://api.github.com/repos/$($Matches[1])/$($Matches[2])/releases/latest"
@@ -8852,10 +8875,12 @@ function Show-ScheduleDialog {
         if ($st.Cert.Text.Trim()) { $a.Add('-CertificateThumbprint'); $a.Add($st.Cert.Text.Trim()) }
         if ($st.Mail.Text.Trim()) { $a.Add('-MailTo'); $a.Add(($st.Mail.Text.Trim() -replace '\s', '')) }
         if ($st.From.Text.Trim()) { $a.Add('-MailFrom'); $a.Add($st.From.Text.Trim()) }
-        if ($SelfPath -like '*.exe') { $exe = $SelfPath; $argLine = $a -join ' ' }
+        $taskDir = [IO.Path]::GetDirectoryName($SelfPath)
+        if ($script:IsStore) { $exe = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\aev.exe'; $argLine = $a -join ' '; $taskDir = $env:USERPROFILE }   # the alias survives Store updates; the package folder does not
+        elseif ($SelfPath -like '*.exe') { $exe = $SelfPath; $argLine = $a -join ' ' }
         else { $exe = (Get-Command powershell.exe).Source; $argLine = ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" ' -f $SelfPath) + ($a -join ' ') }
         try {
-            $action = New-ScheduledTaskAction -Execute $exe -Argument $argLine -WorkingDirectory ([IO.Path]::GetDirectoryName($SelfPath))
+            $action = New-ScheduledTaskAction -Execute $exe -Argument $argLine -WorkingDirectory $taskDir
             $trigger = switch ($st.Freq.SelectedIndex) {
                 0 { New-ScheduledTaskTrigger -Daily -At $at }
                 1 { New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $at }
@@ -10325,7 +10350,7 @@ function Test-TcpPort {
 function Get-SetupChecks {
     $rows = New-Object System.Collections.Generic.List[object]
     $add = { param($Check, $Ok, $Detail, [string]$Fail = 'Gap') $rows.Add([pscustomobject]@{ Result = $(if ($Ok) { 'Pass' } else { $Fail }); Check = $Check; Detail = "$Detail" }) }
-    & $add 'AEV version' $true "$AppVersion ($(if ($Host.Name -like '*PS2EXE*' -or -not $PSCommandPath) { 'AEV.exe' } else { 'AEV.ps1' }))"
+    & $add 'AEV version' $true "$AppVersion ($(if ($script:IsStore) { 'Microsoft Store' } elseif ($Host.Name -like '*PS2EXE*' -or -not $PSCommandPath) { 'AEV.exe' } else { 'AEV.ps1' }))"
     & $add 'PowerShell' ($PSVersionTable.PSVersion -ge [version]'5.1') "$($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)"
     $pol = ''; try { $pol = "$(Get-ExecutionPolicy -Scope Process)" } catch { }
     & $add 'Scripts allowed for AEV' ($pol -in 'Bypass', 'Unrestricted', 'RemoteSigned') "Process execution policy: $pol" 'Review'
@@ -10481,6 +10506,7 @@ Get-ChildItem `$work -Filter *.html | ForEach-Object { Write-Output "Wrote `$(`$
 
 # ---- In-app update ----------------------------------------------------------------------------------
 function Invoke-AevSelfUpdate {
+    if ($script:IsStore) { try { Start-Process 'ms-windows-store://downloadsandupdates' } catch { Show-Toast 'Open the Microsoft Store and choose Downloads to update AEV.' 'Info' }; return }
     $msg = "AEV will close, download the latest release from GitHub, check its SHA256 checksum, install it to your profile (no admin rights) and reopen.`n`nIt uses the same installer as the one-line PowerShell install. Continue?"
     if ([Windows.MessageBox]::Show($Window, $msg, "$AppName - update", 'YesNo', 'Question') -ne 'Yes') { return }
     try {
@@ -10783,7 +10809,7 @@ $Ui.SetTheme.Add_SelectionChanged({
         }
     })
 $Ui.BtnSaveSettings.Add_Click({ try { Save-SettingsFromView } catch { Show-Error $_ } })
-$Ui.BtnEditPrices.Add_Click({ Initialize-PricesFile; Start-Process notepad.exe ('"{0}"' -f $PricesPath) })
+$Ui.BtnEditPrices.Add_Click({ Initialize-PricesFile; Start-Process notepad.exe ('"{0}"' -f (Get-AevRealPath $PricesPath)) })
 $Ui.BtnOpenHistory.Add_Click({
         if (-not (Test-Path $HistoryDir)) { New-Item -ItemType Directory -Path $HistoryDir -Force | Out-Null }
         Start-Process explorer.exe $HistoryDir
@@ -10959,8 +10985,9 @@ function Save-AevShot {
         $dc.DrawRectangle([Windows.Media.VisualBrush]::new($el), $null, [Windows.Rect]::new(0, 0, $w, $h)); $dc.Close()
         $bmp.Render($vis)
         $dir = Join-Path $OutputPath 'shots'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        $enc = [Windows.Media.Imaging.JpegBitmapEncoder]::new(); $enc.QualityLevel = 82; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
-        $fs = [IO.File]::Create((Join-Path $dir "$Name.jpg")); try { $enc.Save($fs) } finally { $fs.Dispose() }
+        if ($Name -like 'store-*') { $enc = [Windows.Media.Imaging.PngBitmapEncoder]::new(); $ext = 'png' } else { $enc = [Windows.Media.Imaging.JpegBitmapEncoder]::new(); $enc.QualityLevel = 82; $ext = 'jpg' }
+        $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+        $fs = [IO.File]::Create((Join-Path $dir "$Name.$ext")); try { $enc.Save($fs) } finally { $fs.Dispose() }
     } catch { }
 }
 function Invoke-AevSelfTest {
@@ -11027,6 +11054,33 @@ function Invoke-AevSelfTest {
     try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
     try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
     try { Show-GlobalSearch; $Ui.SearchBox.Text = '>'; Update-GlobalSearch; Save-AevShot 'palette'; Hide-GlobalSearch } catch { }
+    if ($script:IsStore) {
+        Test-AevStep 'store: modules ship in the package' {
+            foreach ($mn in 'Microsoft.Graph.Authentication', 'Az.Accounts') {
+                $mod = @(Get-Module -ListAvailable -Name $mn | Where-Object { $_.ModuleBase -like "$($script:BundledModules)*" })
+                if (-not $mod.Count) { throw "$mn was not found under $($script:BundledModules)" }
+            }
+        }
+        Test-AevStep 'store: Graph module loaded from the package' { $gm = Get-Module Microsoft.Graph.Authentication; if (-not $gm -or $gm.ModuleBase -notlike "$($script:BundledModules)*") { throw "loaded from $($gm.ModuleBase)" } }
+        Test-AevStep 'store: no self-update' { Start-UpdateCheck -Manual; if ($Ui.UpdateText.Text -notlike '*Store*') { throw 'update check still runs' } }
+        Test-AevStep 'store: settings are writable' { Save-AevSettings }
+    }
+    # full-size screenshots for the Store listing (only on a screen big enough to be worth it)
+    try {
+        if ([Windows.SystemParameters]::PrimaryScreenWidth -ge 1900) {
+            $Ui.DemoBanner.Visibility = 'Collapsed'; $Window.WindowState = 'Maximized'
+            $n = 0
+            foreach ($shot in @(@('Overview', ''), @('Dashboards', 'Executive'), @('Actions', ''), @('Insights', ''), @('Portfolio', ''), @('Dashboards', 'Security'), @('Dashboards', 'Trends'))) {
+                $n++; Select-Page $shot[0]; Show-Page $shot[0]; if ($shot[1]) { Switch-Dashboard $shot[1] }
+                Save-AevShot ("store-{0}-{1}" -f $n, $(if ($shot[1]) { $shot[1] } else { $shot[0] }).ToLower())
+            }
+            $oldTheme = "$($script:Settings.Theme)"; $script:Settings.Theme = 'Dark'; Set-AevTheme
+            Select-Page 'Overview'; Show-Page 'Overview'; Save-AevShot 'store-8-overview-dark'
+            Select-Page 'Dashboards'; Show-Page 'Dashboards'; Switch-Dashboard 'Executive'; Save-AevShot 'store-9-executive-dark'
+            $script:Settings.Theme = $oldTheme; Set-AevTheme
+            $Window.WindowState = 'Normal'; $Ui.DemoBanner.Visibility = 'Visible'
+        }
+    } catch { Write-AevLog "Store screenshots: $($_.Exception.Message)" }
     Test-AevStep 'report html' { $h = Add-AevBranding (ConvertTo-AevReportHtml $script:Model); if ($h -notmatch '</html>') { throw 'no html' } }
 }
 $script:SelfTestTimer = [Windows.Threading.DispatcherTimer]::new()
@@ -11068,7 +11122,7 @@ $Window.Add_ContentRendered({
     })
 [void]$Window.ShowDialog()
 if ($SelfTest) {
-    $lines = @("AEV $AppVersion self-test: $($script:SelfTestPassed) passed, $($script:SelfTestFailures.Count) failed") + @($script:SelfTestFailures | ForEach-Object { "FAIL  $_" })
+    $lines = @("AEV $AppVersion self-test$(if ($script:IsStore) { ' (store edition)' }): $($script:SelfTestPassed) passed, $($script:SelfTestFailures.Count) failed") + @($script:SelfTestFailures | ForEach-Object { "FAIL  $_" })
     try { if ($OutputPath) { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null; Set-Content -Path (Join-Path $OutputPath 'selftest.txt') -Value $lines -Encoding UTF8 } } catch { }
     $lines | ForEach-Object { [Console]::Out.WriteLine($_) }
     if ($script:SelfTestFailures.Count -or -not $script:SelfTestPassed) { exit 1 } else { exit 0 }

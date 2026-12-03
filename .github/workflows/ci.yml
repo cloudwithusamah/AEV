@@ -81,3 +81,67 @@ jobs:
           $results | Format-Table ScriptName, Line, RuleName, Message -AutoSize -Wrap
           if ($results.Count) { exit 1 }
           Write-Host 'PSScriptAnalyzer: no errors.'
+
+  # Builds the Microsoft Store package, installs it on the runner and runs the UI self-test from inside
+  # the package, so the Store edition is exercised the way a Store user would run it.
+  store-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use a full-size screen (for Store screenshots)
+        shell: powershell
+        continue-on-error: true
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
+
+      - name: Build AEV.exe
+        shell: powershell
+        run: .\build\Build-Exe.ps1
+
+      - name: Build the Store package
+        shell: powershell
+        run: .\store\Build-Msix.ps1 -TestSign
+
+      - name: Install the test-signed package
+        shell: powershell
+        run: |
+          Import-Certificate -FilePath .\dist\AEV-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          $pkg = Get-ChildItem .\dist\AEV-*-test.msix | Select-Object -First 1
+          Add-AppxPackage -Path $pkg.FullName
+          Get-AppxPackage | Where-Object { $_.Name -like '*AEV*' } | Format-List Name, Version, InstallLocation, SignatureKind
+
+      - name: Self-test from inside the package
+        shell: powershell
+        run: |
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\aev.exe'
+          if (-not (Test-Path $alias)) { throw "Execution alias not found at $alias" }
+          $outDir = Join-Path $PWD 'out\store'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          Start-Process -FilePath $alias -ArgumentList @('-Demo', '-AcceptTerms', '-SelfTest', '-OutputPath', $outDir)
+          $result = Join-Path $outDir 'selftest.txt'
+          for ($i = 0; $i -lt 150 -and -not (Test-Path $result); $i++) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $result)) { Get-Process AEV -ErrorAction SilentlyContinue | Format-Table Id, StartTime, Path; throw 'The packaged app did not finish its self-test within 5 minutes.' }
+          Start-Sleep -Seconds 2
+          $lines = Get-Content $result
+          $lines | ForEach-Object { if ($_ -like 'FAIL*') { Write-Host "::error::$_" } else { Write-Host $_ } }
+          if ("$($lines[0])" -notmatch '[1-9]\d* passed, 0 failed') { exit 1 }
+          if ("$($lines[0])" -notmatch 'store edition') { Write-Host '::error::The self-test did not run as the Store edition'; exit 1 }
+
+      - name: Upload the Store package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aev-store-package
+          path: dist/AEV-*-store.msix
+          if-no-files-found: ignore
+
+      - name: Upload Store screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aev-store-screenshots
+          path: out/store/shots/store-*.png
+          if-no-files-found: ignore
