@@ -2,6 +2,33 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - unreleased
+
+The biggest release so far. Three new pages, live dashboards, and the features people asked for on Reddit and GitHub.
+
+### Added
+- **Actions page.** A remediation tracker for every high and medium finding: owner, due date, status, ticket reference and notes, with overdue items first. Export it as CSV.
+- **Accept a risk.** Give a reason and a review date and the finding stops counting against the health score. Accepted risks are listed in a risk register and come back automatically when the review date passes.
+- **Ticket from a finding.** One click copies the finding, why it matters and how to fix it, and opens your ticket system (ServiceNow, Jira, Azure DevOps, GitHub or any link with `{title}` and `{body}`).
+- **What changed.** A digest of changes since the previous refresh at the top of the Actions page.
+- **Portfolio page (multi-tenant).** Every tenant you have opened in AEV on one screen: health, Secure Score, findings, MFA coverage, compliance, trend and when it was last refreshed. Compare any two tenants side by side, and measure the others against a baseline tenant to see drift.
+- **Insights page.** Attack paths (weaknesses that combine into a route to admin rights), Conditional Access gap analysis against Microsoft's recommended templates, an identity hygiene score for every member, a licence optimiser with monthly and annual savings, Azure cost anomalies, and a map of where sign-ins come from.
+- **Expiring credentials report.** App registration secrets and certificates, SAML signing certificates and Key Vault items in one report. Save it from Insights, or schedule it with `-Report -Only Credentials`.
+- **Alerts to Teams, Slack or any webhook** when a notification rule trips, from the app and from scheduled reports.
+- **Dashboards:** a Trends board, a time-range picker (7, 30, 90 days or all history), build your own boards from any widget, and share a self-contained interactive web page of the estate.
+- **Live wallboard.** Auto-refresh every 15 minutes to 2 hours, choose which boards cycle, and an always-dark option for wall screens.
+- **Command palette.** Ctrl+K now runs actions as well as searching. Type `>` to list every command.
+- **Check my setup.** Tests modules, permissions, network and policy in one click, and copies diagnostics with tenant IDs, email addresses and your user name removed.
+- **Read-only app registration.** Generates a script that creates your own single-tenant, read-only app, for organisations that will not consent to the shared Graph PowerShell app. AEV never runs it for you.
+- **Run in Azure (experimental).** A `-ManagedIdentity` switch and a ready-made Azure Automation runbook for scheduled reports with no PC left on.
+- **Report branding.** Your organisation's name, colour and logo on exported reports, board summaries and shared dashboards.
+- **Update from inside AEV.** The update notice now has an *Update now* button that runs the checksum-verified installer.
+- Screen reader names on navigation items and buttons.
+- `-SelfTest`: builds every page, dashboard and dialog against the demo tenant. CI now runs it on every change, so interface code is exercised before each release.
+
+### Changed
+- **Terms of Use 1.1.** The privacy section now covers alert webhooks, ticket links and in-app updates, which only run if you set them up or ask for them. AEV asks you to accept the new terms once.
+
 ## [1.3.3] - 2026-12-03
 
 ### Added

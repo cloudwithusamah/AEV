@@ -70,6 +70,12 @@ Plus:
 - **Copy as PowerShell** on tables and findings: the Microsoft Graph SDK command that lists the same data.
 - **Export** any table to CSV, or the whole estate to an **HTML report, a PDF, or an Excel workbook** with every table as a sheet.
 - **Multi-tenant switcher** in the title bar for MSPs and multi-tenant organisations.
+- **Actions:** a remediation tracker with owners, due dates and tickets, plus a risk register for findings you choose to accept.
+- **Portfolio:** every tenant you manage on one screen, with side-by-side comparison and baseline drift.
+- **Insights:** attack paths, Conditional Access gap analysis, identity hygiene scores, a licence optimiser, Azure cost anomalies and a sign-in map.
+- **Alerts to Teams, Slack or any webhook**, and an expiring credentials report you can schedule on its own (`-Report -Only Credentials`).
+- **Build your own dashboards**, pick a time range, share an interactive web page, and run a live auto-refreshing wallboard.
+- **Command palette (Ctrl+K)**, a setup checker with redacted diagnostics, and a script to create your own read-only app registration.
 - **Headless mode** for scheduled reports, with optional email delivery, plus a **scheduled report wizard** in Settings.
 - **Board one-pager**: one A4 page with red/amber/green status per area, key measures and top priorities.
 - **Notification rules**: a Windows notification (and `[ALERT]` emails) when Secure Score drops, a Global Admin appears, new high findings show up and more.

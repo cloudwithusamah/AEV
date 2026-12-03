@@ -45,6 +45,14 @@ jobs:
         shell: powershell
         run: .\tests\Test-Demo.ps1 -OutputPath .\out\demo
 
+      - name: UI self-test (every page, board and dialog on the demo tenant)
+        shell: powershell
+        run: |
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File .\AEV.ps1 -Demo -AcceptTerms -SelfTest -OutputPath .\out\demo
+          $code = $LASTEXITCODE
+          if (Test-Path .\out\demo\selftest.txt) { Get-Content .\out\demo\selftest.txt | ForEach-Object { if ($_ -like 'FAIL*') { Write-Host "::error::$_" } else { Write-Host $_ } } }
+          if ($code -ne 0) { exit 1 }
+
       - name: Upload demo reports
         if: always()
         uses: actions/upload-artifact@v7
