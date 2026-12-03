@@ -72,7 +72,7 @@ $manifest = $manifest.Replace('__DISPLAYNAME__', (& $esc $id.DisplayName)).Repla
 
 # resources.pri lets Windows pick the right logo size for the taskbar, Start and the Store
 $cfg = Join-Path $dist 'priconfig.xml'
-& $makepri createconfig /cf $cfg /dl en-GB /pv 10.0.0 /o | Out-Null
+& $makepri createconfig /cf $cfg /dq en-GB /pv 10.0.0 /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed ($LASTEXITCODE)" }
 [xml]$px = Get-Content $cfg -Raw
 foreach ($node in @($px.resources.packaging)) { if ($node) { [void]$px.resources.RemoveChild($node) } }   # one resources.pri, no per-scale split
