@@ -2,7 +2,7 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
-## [1.4.2] - unreleased
+## [1.4.2] - 2026-12-03
 
 ### Fixed
 - **Guest invitations always showed under Data gaps** ([#7](https://github.com/cloudwithusamah/AEV/issues/7)). AEV asked for 90 days of directory audit logs, but Entra ID keeps 30 (7 on the free tier) and rejects an older start date. It now asks for 30 days and falls back to the earliest date Entra allows. The sections are labelled "last 30 days".
