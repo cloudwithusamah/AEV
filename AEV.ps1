@@ -117,7 +117,7 @@ $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]:
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.3.2'
+$AppVersion  = '1.3.3'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -128,10 +128,28 @@ if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
     return
 }
 
+# Windows' default execution policy (Restricted) blocks every script file, including the .psm1 files inside
+# Microsoft's own Graph and Az modules, and AEV.exe runs inside PowerShell, so it applies here too. Allow
+# scripts for this process only: no admin rights needed, nothing changes on the machine, and child processes
+# (the Azure sign-in helper) inherit it. A policy enforced by Group Policy still wins; we explain that below.
+try {
+    if ("$(Get-ExecutionPolicy -Scope Process)" -notin 'Bypass', 'Unrestricted') {
+        $env:PSExecutionPolicyPreference = 'Bypass'
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction SilentlyContinue -WarningAction SilentlyContinue
+    }
+} catch { }
+function Get-AevPolicyBlockMessage {
+    param([string]$What)
+    $gp = $null
+    try { $gp = Get-ExecutionPolicy -List | Where-Object { $_.Scope -in 'MachinePolicy', 'UserPolicy' -and "$($_.ExecutionPolicy)" -notin 'Undefined', '' } | Select-Object -First 1 } catch { }
+    $why = if ($gp) { "Your organisation enforces the PowerShell execution policy '$($gp.ExecutionPolicy)' through Group Policy ($($gp.Scope)), which blocks $What." } else { "The PowerShell execution policy on this PC blocks $What." }
+    "$why`n`nAsk your IT team to allow signed scripts (RemoteSigned or AllSigned), or run this once in PowerShell and then start AEV again:`n`nSet-ExecutionPolicy -Scope CurrentUser RemoteSigned"
+}
+
 if (-not $Report -and [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -and $PSCommandPath) {
     # WPF needs a single-threaded apartment - relaunch this script in one.
     $exe = (Get-Process -Id $PID).Path
-    $argList = @('-NoProfile', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
     foreach ($k in $PSBoundParameters.Keys) {
         $v = $PSBoundParameters[$k]
         if ($v -is [System.Management.Automation.SwitchParameter]) { if ($v.IsPresent) { $argList += "-$k" }; continue }
@@ -170,7 +188,18 @@ elseif (-not (Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)) {
         return
     }
 }
-if (-not $script:GraphModuleMissing) { Import-Module Microsoft.Graph.Authentication -ErrorAction Stop }
+if (-not $script:GraphModuleMissing) {
+    try { Import-Module Microsoft.Graph.Authentication -ErrorAction Stop }
+    catch {
+        $m = $_.Exception.Message
+        if ($m -match 'running scripts is disabled|execution polic|not digitally signed') {
+            if ($Report) { Write-Error (Get-AevPolicyBlockMessage 'the Microsoft Graph module'); exit 2 }
+            [Windows.MessageBox]::Show((Get-AevPolicyBlockMessage 'the Microsoft Graph module') + "`n`nDetails: $m", "$AppName - $AppFullName", 'OK', 'Warning') | Out-Null
+            return
+        }
+        throw
+    }
+}
 
 # Native helpers: rounded window corners (Windows 11) and our own taskbar identity/icon.
 if (-not ('AevNative2' -as [type])) {
@@ -8085,7 +8114,7 @@ function Start-AzTokenProcess {
     $tenant = if ($script:Model) { ("$($script:Model.TenantId)" -replace '[^0-9a-fA-F-]', '') } else { '' }
     $code = $AzTokenScript.Replace('__INSTALL__', $(if ($Install) { '$true' } else { '$false' })).Replace('__INTERACTIVE__', $(if ($Interactive) { '$true' } else { '$false' })).Replace('__TENANT__', $tenant)
     $psi = [Diagnostics.ProcessStartInfo]::new((Get-AzChildHost))
-    $psi.Arguments = '-NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true

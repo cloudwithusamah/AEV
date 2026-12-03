@@ -2,6 +2,11 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.3] - 2026-12-03
+
+### Fixed
+- **AEV.exe couldn't load the Microsoft Graph module** on PCs with Windows' default PowerShell execution policy ("... Microsoft.Graph.Authentication.psm1 cannot be loaded because running scripts is disabled on this system"). AEV now allows scripts for its own process only, which needs no admin rights and changes nothing on the PC, and passes the same setting to the Azure sign-in helper. If Group Policy enforces a stricter policy, AEV explains what to ask IT for instead of showing a raw error.
+
 ## [1.3.2] - 2026-12-03
 
 ### Fixed
