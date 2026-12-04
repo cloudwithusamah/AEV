@@ -13,6 +13,8 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![azureblog.co.uk](https://img.shields.io/badge/an-azureblog.co.uk%20project-0A5BD3)](https://azureblog.co.uk)
 
+<a href="https://apps.microsoft.com/detail/9MXNKCJM8B5L"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft"/></a>
+
 <sub>Created and maintained by Usamah Ali · <a href="https://azureblog.co.uk/aev/">azureblog.co.uk/aev</a></sub>
 
 <a href="https://www.youtube.com/watch?v=q52TcU0AYB4"><img src="assets/video-poster.png" alt="Watch the 2-minute AEV tour on YouTube" width="820"></a>
@@ -97,6 +99,14 @@ The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with real
 
 ## Download
 
+### Microsoft Store (recommended)
+
+**[Get AEV from the Microsoft Store](https://apps.microsoft.com/detail/9MXNKCJM8B5L)**, or search for "AEV" in the Store app.
+
+This is the easiest way to run AEV. Microsoft signs it, so there is no SmartScreen warning, Windows keeps it up to date, and it includes the PowerShell modules it needs, so nothing is installed on first run. It is the same app as the GitHub download. The two editions keep their settings separately. See [docs/STORE.md](docs/STORE.md) for how the Store edition differs.
+
+### From GitHub
+
 **[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
 
 ### Install with PowerShell
@@ -138,7 +148,7 @@ powershell -ExecutionPolicy Bypass -File .\AEV.ps1
 
 ### Why does Windows warn me?
 
-New apps without a code-signing reputation can show **"Windows protected your PC"** (Microsoft Defender SmartScreen). Select **More info > Run anyway**, or run `AEV.ps1` directly from PowerShell instead.
+The [Microsoft Store version](https://apps.microsoft.com/detail/9MXNKCJM8B5L) is signed by Microsoft and never shows this. For the GitHub download, new apps without a code-signing reputation can show **"Windows protected your PC"** (Microsoft Defender SmartScreen). Select **More info > Run anyway**, or run `AEV.ps1` directly from PowerShell instead.
 
 Free code signing for AEV's Windows releases is being set up through [SignPath.io](https://signpath.io), with a certificate from [SignPath Foundation](https://signpath.org). Once that's in place, `AEV.exe` will be signed and the warning will go away. See the [code signing policy](docs/CODE_SIGNING.md).
 
