@@ -27,6 +27,16 @@ AEV is a desktop tool. It has **no server, no telemetry and no analytics**. The 
 
 Delete these folders to remove everything AEV has stored.
 
+## Microsoft Store edition
+
+The version from the Microsoft Store works the same way, with three differences:
+
+- **No update check.** It never contacts GitHub. Windows and the Microsoft Store install updates, under the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
+- **No module downloads.** The Microsoft Graph and Az.Accounts modules are inside the package, so it never contacts the PowerShell Gallery.
+- **Where data is stored.** Windows keeps the files listed above in the app's own folder, under `%LOCALAPPDATA%\Packages\AzureBlog.AEV_k40qt6jzt45bj`, instead of `%APPDATA%\AEV` and `%LOCALAPPDATA%\AEV`. Uninstalling the app removes them.
+
+Microsoft, not AEV, may collect installation and usage data about apps installed from the Store, as described in the Microsoft Privacy Statement. AEV itself still has no telemetry.
+
 ## Reports and exports
 
 Reports, exports and scheduled emails can contain personal data (names, email addresses, sign-in locations) and details of security weaknesses. Treat them as confidential and handle them in line with your organisation's data protection policies. For any data you collect with AEV, you or your organisation is the data controller.
