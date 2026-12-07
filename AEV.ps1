@@ -151,7 +151,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.2'
+$AppVersion  = '1.4.3'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -3799,24 +3799,76 @@ function Get-EdgePath {
     }
     $null
 }
+function Get-EdgePdfPolicyBlock {
+    # Organisations can switch off what AEV relies on for PDFs. Say so plainly instead of a vague failure.
+    foreach ($hive in 'HKLM:', 'HKCU:') {
+        try {
+            $p = Get-ItemProperty -Path "$hive\SOFTWARE\Policies\Microsoft\Edge" -ErrorAction Stop
+            if ($null -ne $p.HeadlessModeEnabled -and [int]$p.HeadlessModeEnabled -eq 0) { return "Your organisation's Microsoft Edge policy turns off headless mode (HeadlessModeEnabled), which AEV uses to create PDFs." }
+            if ($null -ne $p.PrintingEnabled -and [int]$p.PrintingEnabled -eq 0) { return "Your organisation's Microsoft Edge policy turns off printing (PrintingEnabled), which AEV uses to create PDFs." }
+        } catch { }
+    }
+    $null
+}
+function Invoke-EdgePrintToPdf {
+    # One headless Edge run. Returns whether a real PDF appeared, plus what Edge said, for the log.
+    param([string]$Edge, [string]$Uri, [string]$OutFile, [string]$ProfileDir, [string[]]$Extra = @())
+    $edgeArgs = @('--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+        "--user-data-dir=`"$ProfileDir`"", '--no-pdf-header-footer', '--virtual-time-budget=5000', "--print-to-pdf=`"$OutFile`"") + $Extra + @("`"$Uri`"")
+    $psi = [Diagnostics.ProcessStartInfo]::new($Edge)
+    $psi.Arguments = $edgeArgs -join ' '
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardError = $true; $psi.RedirectStandardOutput = $true
+    $proc = [Diagnostics.Process]::Start($psi)
+    $errTask = $proc.StandardError.ReadToEndAsync(); $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $exited = $proc.WaitForExit(90000)
+    if (-not $exited) { try { $proc.Kill() } catch { } }
+    # Edge can finish writing just after the main process exits
+    $good = $false
+    for ($i = 0; $i -lt 20 -and -not $good; $i++) {
+        try { if ((Test-Path $OutFile) -and (Get-Item $OutFile).Length -gt 4) { $fs = [IO.File]::OpenRead($OutFile); try { $hd = [byte[]]::new(4); [void]$fs.Read($hd, 0, 4); $good = ([Text.Encoding]::ASCII.GetString($hd) -eq '%PDF') } finally { $fs.Dispose() } } } catch { }
+        if (-not $good) { Start-Sleep -Milliseconds 250 }
+    }
+    $said = ''
+    foreach ($t in $errTask, $outTask) { try { if ($t.Wait(2000)) { $said += $t.Result } } catch { } }
+    $code = $null; try { if ($exited) { $code = $proc.ExitCode } } catch { }
+    [pscustomobject]@{ Ok = $good; TimedOut = (-not $exited); ExitCode = $code; Output = ($said -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 12) -join "`n" }
+}
 function Export-AevPdf {
     param([string]$Html, [string]$Path)
     $edge = Get-EdgePath
     if (-not $edge) { throw 'Microsoft Edge was not found, so the PDF could not be created. Export HTML and print it to PDF instead.' }
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("aev-report-{0}.html" -f ([guid]::NewGuid().ToString('N')))
-    $profileDir = Join-Path ([IO.Path]::GetTempPath()) ("aev-edge-{0}" -f ([guid]::NewGuid().ToString('N')))
+    $block = Get-EdgePdfPolicyBlock
+    if ($block) { throw $block }
+    # Edge writes to a plain temporary folder first, so the destination (OneDrive, a network drive,
+    # a protected Documents folder) cannot stop it. AEV then copies the finished file into place.
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("aev-pdf-{0}" -f ([guid]::NewGuid().ToString('N')))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    $tmp = Join-Path $work 'report.html'
+    $pdf = Join-Path $work 'report.pdf'
     [IO.File]::WriteAllText($tmp, $Html, ([Text.UTF8Encoding]::new($false)))
     try {
-        if (Test-Path $Path) { Remove-Item $Path -Force }
         $uri = ([uri]$tmp).AbsoluteUri
-        $argList = @('--headless=new', '--disable-gpu', '--no-first-run', "--user-data-dir=`"$profileDir`"", '--no-pdf-header-footer', "--print-to-pdf=`"$Path`"", $uri)
-        $proc = Start-Process -FilePath $edge -ArgumentList $argList -PassThru -WindowStyle Hidden
-        if (-not $proc.WaitForExit(90000)) { try { $proc.Kill() } catch { }; throw 'Edge took too long to create the PDF.' }
-        if (-not (Test-Path $Path)) { throw 'Edge did not produce a PDF file.' }
+        $log = New-Object System.Collections.Generic.List[string]
+        # Second try without the sandbox: some security products stop Edge's sandboxed renderer from
+        # starting. The page is AEV's own local report, with nothing loaded from the internet.
+        $tries = @(@{ Name = 'standard'; Extra = @() }, @{ Name = 'no sandbox'; Extra = @('--no-sandbox') })
+        $done = $false
+        foreach ($t in $tries) {
+            if (Test-Path $pdf) { Remove-Item $pdf -Force -ErrorAction SilentlyContinue }
+            $r = Invoke-EdgePrintToPdf $edge $uri $pdf (Join-Path $work "profile-$($t.Name -replace ' ', '')") $t.Extra
+            $log.Add("Edge PDF ($($t.Name)): ok=$($r.Ok) timedOut=$($r.TimedOut) exit=$($r.ExitCode)$(if ($r.Output) { "`n$($r.Output)" })")
+            if ($r.Ok) { $done = $true; break }
+        }
+        if (-not $done) {
+            Write-AevLog ("PDF export failed. Edge: $edge`n" + ($log -join "`n"))
+            throw 'Microsoft Edge could not create the PDF on this PC.'
+        }
+        try { Copy-Item -LiteralPath $pdf -Destination $Path -Force -ErrorAction Stop }
+        catch { throw "The PDF was created but could not be saved to $Path. $($_.Exception.Message)" }
     }
     finally {
-        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-        Remove-Item $profileDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -3895,7 +3947,7 @@ function Invoke-AevHeadless {
     foreach ($fmt in @($Format)) {
         switch ($fmt) {
             'Html' { [IO.File]::WriteAllText("$base.html", $html, ([Text.UTF8Encoding]::new($false))); $written.Add("$base.html") }
-            'Pdf' { try { Export-AevPdf $html "$base.pdf"; $written.Add("$base.pdf") } catch { Write-Warning $_.Exception.Message } }
+            'Pdf' { try { Export-AevPdf $html "$base.pdf"; $written.Add("$base.pdf") } catch { Write-Warning "$($_.Exception.Message) The HTML report was saved instead."; if (-not (Test-Path "$base.html")) { [IO.File]::WriteAllText("$base.html", $html, ([Text.UTF8Encoding]::new($false))); $written.Add("$base.html") } } }
             'Xlsx' { Export-AevXlsx $m "$base.xlsx"; $written.Add("$base.xlsx") }
             'Json' { $m | ConvertTo-Json -Depth 8 | Set-Content -Path "$base.json" -Encoding UTF8; $written.Add("$base.json") }
             'Board' {
@@ -7501,9 +7553,24 @@ function Export-Report {
     try {
         switch ($Kind) {
             'Html' { [IO.File]::WriteAllText($dlg.FileName, (Add-AevBranding (ConvertTo-AevReportHtml $m)), ([Text.UTF8Encoding]::new($false))) }
-            'Pdf' { Show-Toast 'Creating PDF...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background'); Export-AevPdf (Add-AevBranding (ConvertTo-AevReportHtml $m)) $dlg.FileName }
             'Xlsx' { Export-AevXlsx $m $dlg.FileName }
-            'Board' { Show-Toast 'Creating board summary...' 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background'); Export-AevPdf (Add-AevBranding (ConvertTo-AevBoardHtml $m)) $dlg.FileName }
+            default {
+                $isBoard = ($Kind -eq 'Board')
+                Show-Toast $(if ($isBoard) { 'Creating board summary...' } else { 'Creating PDF...' }) 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background')
+                $html = Add-AevBranding $(if ($isBoard) { ConvertTo-AevBoardHtml $m } else { ConvertTo-AevReportHtml $m })
+                try { Export-AevPdf $html $dlg.FileName }
+                catch {
+                    # Never leave the user with nothing: save the same report as a web page and open it,
+                    # so they can print it to PDF themselves.
+                    $why = $_.Exception.Message
+                    Write-AevLog "PDF export: $why"
+                    $alt = [IO.Path]::ChangeExtension($dlg.FileName, '.html')
+                    [IO.File]::WriteAllText($alt, $html, ([Text.UTF8Encoding]::new($false)))
+                    try { Start-Process $alt } catch { }
+                    [Windows.MessageBox]::Show($Window, "$why`n`nThe report has been saved as a web page instead and opened in your browser:`n$alt`n`nTo get a PDF, press Ctrl+P there and choose 'Save as PDF' (or 'Microsoft Print to PDF').`n`nDetails were saved to %LOCALAPPDATA%\AEV\aev.log", "$AppName - PDF export", 'OK', 'Information') | Out-Null
+                    return
+                }
+            }
         }
         Show-Toast "Saved $([IO.Path]::GetFileName($dlg.FileName))" 'Good' 'Open' $dlg.FileName
     }
@@ -10384,7 +10451,8 @@ function Get-SetupChecks {
     $am = @(Get-Module -ListAvailable -Name Az.Accounts | Sort-Object Version -Descending)[0]
     & $add 'Az.Accounts module (Azure view)' ([bool]$am) $(if ($am) { "Version $($am.Version)" } else { 'Not installed. AEV offers to install it when you connect Azure.' }) 'Review'
     $edge = $null; try { $edge = Get-EdgePath } catch { }
-    & $add 'Microsoft Edge (PDF export)' ([bool]$edge) $(if ($edge) { 'Found' } else { 'Not found. PDF and board exports need Edge.' }) 'Review'
+    $edgeBlock = $null; try { $edgeBlock = Get-EdgePdfPolicyBlock } catch { }
+    & $add 'Microsoft Edge (PDF export)' ([bool]$edge -and -not $edgeBlock) $(if ($edgeBlock) { $edgeBlock } elseif ($edge) { 'Found' } else { 'Not found. PDF and board exports need Edge.' }) 'Review'
     $writable = $false; try { $probe = Join-Path $SettingsDir '.probe'; if (-not (Test-Path $SettingsDir)) { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null }; Set-Content -Path $probe -Value 'x'; Remove-Item $probe -Force; $writable = $true } catch { }
     & $add 'Settings folder writable' $writable $SettingsDir
     foreach ($h in @(@('login.microsoftonline.com', 'Microsoft sign-in'), @('graph.microsoft.com', 'Microsoft Graph'), @('management.azure.com', 'Azure Resource Manager'), @('api.github.com', 'Update check'))) {
@@ -11111,6 +11179,15 @@ function Invoke-AevSelfTest {
             $Window.WindowState = 'Normal'; $Ui.DemoBanner.Visibility = 'Visible'
         }
     } catch { Write-AevLog "Store screenshots: $($_.Exception.Message)" }
+    Test-AevStep 'pdf export (Edge)' {
+        if (-not (Get-EdgePath)) { return }
+        $pp = Join-Path ([IO.Path]::GetTempPath()) "aev selftest $([guid]::NewGuid().ToString('N').Substring(0,6)).pdf"
+        try {
+            Export-AevPdf (Add-AevBranding (ConvertTo-AevReportHtml $script:Model)) $pp
+            $hd = [IO.File]::ReadAllBytes($pp)[0..3]; if ([Text.Encoding]::ASCII.GetString($hd) -ne '%PDF') { throw 'not a PDF' }
+            if ((Get-Item $pp).Length -lt 20000) { throw "PDF is suspiciously small ($((Get-Item $pp).Length) bytes)" }
+        } finally { Remove-Item $pp -Force -ErrorAction SilentlyContinue }
+    }
     Test-AevStep 'report html' { $h = Add-AevBranding (ConvertTo-AevReportHtml $script:Model); if ($h -notmatch '</html>') { throw 'no html' } }
 }
 $script:SelfTestTimer = [Windows.Threading.DispatcherTimer]::new()
