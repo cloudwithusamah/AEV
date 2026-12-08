@@ -2,7 +2,12 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
-## [1.4.3] - unreleased
+## [1.4.4] - unreleased
+
+### Fixed
+- **Every Autopilot device was reported as having no deployment profile.** Microsoft Graph only returns a device's deployment profile status from its beta endpoint, and AEV read the stable one, so the status was always blank. AEV now reads beta (falling back to the stable endpoint if beta is unavailable), counts only devices that are definitely "not assigned", reports failed assignments separately, and shows readable labels such as "Assigned (sync state unknown)". The suggested PowerShell, which had the same problem because the Graph SDK cmdlet leaves the property out, now queries beta directly. Thanks to the user who reported it with a careful investigation.
+
+## [1.4.3] - 2026-12-07
 
 ### Fixed
 - **PDF export could fail with "Edge did not produce a PDF file"** ([#14](https://github.com/cloudwithusamah/AEV/issues/14)). AEV now has Edge write the PDF to a temporary folder and copies it into place, so a OneDrive, network or protected destination folder cannot stop it. If the first attempt fails it tries again without Edge's sandbox, which some security products block. If an organisation's Edge policy turns off headless mode or printing, AEV says so. And if a PDF still cannot be made, AEV saves the same report as a web page and opens it, ready to print to PDF, instead of leaving you with nothing. What Edge reported is written to the log, and "Check my setup" now flags the Edge policies.

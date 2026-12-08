@@ -151,7 +151,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.3'
+$AppVersion  = '1.4.4'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -1290,7 +1290,7 @@ $CollectorScript = {
             Why = 'Devices without an Autopilot profile get the standard out-of-box experience instead of your managed setup.'
             How = 'Assign a deployment profile to the group the devices are in (often via group tag), or check the dynamic group rule.'
             Doc = 'Windows Autopilot deployment profile assignment'
-            Ps = "Get-MgDeviceManagementWindowsAutopilotDeviceIdentity -All | Where-Object DeploymentProfileAssignmentStatus -notlike 'assigned*' |`n    Select-Object SerialNumber, Model, GroupTag" }
+            Ps = "`$u = 'beta/deviceManagement/windowsAutopilotDeviceIdentities'   # profile status is only returned by beta`n`$ap = do { `$r = Invoke-MgGraphRequest -Uri `$u -OutputType PSObject; `$r.value; `$u = `$r.'@odata.nextLink' } while (`$u)`n`$ap | Where-Object deploymentProfileAssignmentStatus -in 'notAssigned', 'failed' |`n    Select-Object serialNumber, model, groupTag, deploymentProfileAssignmentStatus" }
         @{ Match = 'update ring'
             Why = 'While an update ring is paused, devices in it get no quality or feature updates.'
             How = 'Resume the ring in Intune once the problem update is resolved. Pauses expire after 35 days.'
@@ -1622,7 +1622,12 @@ $CollectorScript = {
         }
         Step 'App sign-in activity' { , (Invoke-Graph 'beta/reports/servicePrincipalSignInActivities' -All) }
         Step 'SharePoint settings' { Invoke-Graph 'v1.0/admin/sharepoint/settings' }
-        Step 'Autopilot devices' { , (Invoke-Graph 'v1.0/deviceManagement/windowsAutopilotDeviceIdentities' -All) }
+        Step 'Autopilot devices' {
+            # deploymentProfileAssignmentStatus is only returned by the beta endpoint; v1.0 leaves it out,
+            # which made every device look unassigned. Fall back to v1.0 if beta is unavailable.
+            try { , (Invoke-Graph 'beta/deviceManagement/windowsAutopilotDeviceIdentities' -All) }
+            catch { , (Invoke-Graph 'v1.0/deviceManagement/windowsAutopilotDeviceIdentities' -All) }
+        }
         Step 'Device configurations' { , (Invoke-Graph 'v1.0/deviceManagement/deviceConfigurations' -All) }
         Step 'App install status' {
             $appsRaw = Invoke-Graph "beta/deviceAppManagement/mobileApps?`$filter=isAssigned eq true&`$select=id,displayName" -All
@@ -2628,14 +2633,28 @@ $CollectorScript = {
                 Model         = $ap.model
                 Manufacturer  = $ap.manufacturer
                 GroupTag      = $ap.groupTag
-                Profile       = (ConvertTo-Words $ap.deploymentProfileAssignmentStatus)
+                Profile       = $(switch -Regex ("$($ap.deploymentProfileAssignmentStatus)") {
+                        '^assignedInSync$' { 'Assigned'; break }
+                        '^assignedOutOfSync$' { 'Assigned (out of sync)'; break }
+                        '^assignedUnk' { 'Assigned (sync state unknown)'; break }   # Graph spells it assignedUnkownSyncState
+                        '^assigned' { 'Assigned'; break }
+                        '^notAssigned$' { 'Not assigned'; break }
+                        '^pending$' { 'Pending'; break }
+                        '^failed$' { 'Failed'; break }
+                        default { 'Unknown' }
+                    })
                 Enrolment     = (ConvertTo-Words $ap.enrollmentState)
                 LastContacted = Format-Date (ConvertTo-DateSafe $ap.lastContactedDateTime)
                 User          = $ap.userPrincipalName
             }
         }
         $autopilotRows = @($autopilotRows)
-        $autopilotNoProfile = @($autopilotRows | Where-Object { $_.Profile -notmatch '^Assigned' })
+        # Only a definite "not assigned" counts. Unknown (or a missing status) is not evidence of a problem.
+        $autopilotNoProfile = @($autopilotRows | Where-Object { $_.Profile -eq 'Not assigned' })
+        $autopilotFailed = @($autopilotRows | Where-Object { $_.Profile -eq 'Failed' })
+        if ($autopilotRows.Count -and -not @($autopilotRows | Where-Object { $_.Profile -ne 'Unknown' }).Count) {
+            [void]$sync.Notes.Add('Autopilot: Microsoft Graph did not return deployment profile status, so AEV cannot say which devices have a profile.')
+        }
         $ringRows = foreach ($dc in (Rows 'Device configurations')) {
             if ("$($dc.'@odata.type')" -ne '#microsoft.graph.windowsUpdateForBusinessConfiguration') { continue }
             [pscustomobject]@{
@@ -3070,6 +3089,7 @@ $CollectorScript = {
         if ($spo -and $spo.isResharingByExternalUsersEnabled) { Add-Finding Low 'Collaboration' 'Guests can reshare items they do not own' '' }
         if ($ownerlessTeams.Count) { Add-Finding Low 'Collaboration' "$($ownerlessTeams.Count) Team(s) have no owner" '' }
         if ($autopilotNoProfile.Count) { Add-Finding Low 'Devices' "$($autopilotNoProfile.Count) Autopilot device(s) have no deployment profile assigned" 'They will not get the Autopilot experience at reset or first boot.' }
+        if ($autopilotFailed.Count) { Add-Finding Low 'Devices' "$($autopilotFailed.Count) Autopilot device(s) failed deployment profile assignment" 'Intune tried to assign a profile and could not. Check the device in Intune and reassign the profile.' }
         if ($ringsPaused.Count) { Add-Finding Medium 'Devices' "$($ringsPaused.Count) Windows update ring(s) are paused" (($ringsPaused | ForEach-Object { $_.Ring }) -join ', ') }
         $topFailing = @($appsFailing | Where-Object { $_.Failed -ge 5 })
         if ($topFailing.Count) { Add-Finding Low 'Devices' "$($topFailing.Count) Intune app(s) failing to install on 5+ devices" (($topFailing | Select-Object -First 5 | ForEach-Object { "$($_.App) ($($_.Failed))" }) -join ', ') }
@@ -7413,7 +7433,7 @@ $SectionPs = @{
     ServiceIssues    = "Get-MgServiceAnnouncementIssue -All -Filter ""isResolved eq false"" | Select-Object Id, Service, Classification, Title, Status"
     MessageCentre    = "Get-MgServiceAnnouncementMessage -All | Select-Object Id, Title, Category, ActionRequiredByDateTime, LastModifiedDateTime"
     Domains          = "Get-MgDomain | Select-Object Id, IsVerified, IsDefault, AuthenticationType"
-    Autopilot        = "Get-MgDeviceManagementWindowsAutopilotDeviceIdentity -All | Select-Object SerialNumber, Model, GroupTag, DeploymentProfileAssignmentStatus"
+    Autopilot        = "`$u = 'beta/deviceManagement/windowsAutopilotDeviceIdentities'; `$ap = do { `$r = Invoke-MgGraphRequest -Uri `$u -OutputType PSObject; `$r.value; `$u = `$r.'@odata.nextLink' } while (`$u); `$ap | Select-Object serialNumber, model, groupTag, deploymentProfileAssignmentStatus"
     TeamsList        = "Get-MgGroup -All -Filter ""resourceProvisioningOptions/Any(x:x eq 'Team')"" -Property DisplayName,Visibility | Select-Object DisplayName, Visibility"
 }
 
@@ -11187,6 +11207,15 @@ function Invoke-AevSelfTest {
             $hd = [IO.File]::ReadAllBytes($pp)[0..3]; if ([Text.Encoding]::ASCII.GetString($hd) -ne '%PDF') { throw 'not a PDF' }
             if ((Get-Item $pp).Length -lt 20000) { throw "PDF is suspiciously small ($((Get-Item $pp).Length) bytes)" }
         } finally { Remove-Item $pp -Force -ErrorAction SilentlyContinue }
+    }
+    Test-AevStep 'autopilot profile status' {
+        $rows = @(Get-AnyRows $script:Model 'Autopilot')
+        if (-not $rows.Count) { throw 'no Autopilot rows in the demo' }
+        if (@($rows | Where-Object { $_.Profile -eq 'Unknown' -or $_.Profile -like '*unkown*' }).Count) { throw 'status not mapped to a friendly label' }
+        $notAssigned = @($rows | Where-Object { $_.Profile -eq 'Not assigned' }).Count
+        $f = @(Get-AllFindings | Where-Object { $_.Finding -like '*Autopilot device(s) have no deployment profile*' })
+        if ($notAssigned -and -not $f.Count) { throw 'finding missing' }
+        if ($f.Count -and "$($f[0].Finding)" -notmatch "^$notAssigned ") { throw "finding says '$($f[0].Finding)' but $notAssigned are not assigned" }
     }
     Test-AevStep 'report html' { $h = Add-AevBranding (ConvertTo-AevReportHtml $script:Model); if ($h -notmatch '</html>') { throw 'no html' } }
 }
