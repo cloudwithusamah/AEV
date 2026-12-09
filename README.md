@@ -21,6 +21,12 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 
 <sub>▶ <a href="https://www.youtube.com/watch?v=q52TcU0AYB4">Watch the 2-minute tour on YouTube</a></sub>
 
+<br/>
+
+<a href="https://youtu.be/Q4u_OuHKCB4"><img src="assets/deep-dive-poster.jpg" alt="AEV: A Deep Dive, every feature explained, on YouTube" width="820"></a>
+
+<sub>▶ <a href="https://youtu.be/Q4u_OuHKCB4">Watch the deep dive: every feature explained in 10 minutes</a></sub>
+
 </div>
 
 <!-- Screenshots: save docs/screenshots/overview-light.png and overview-dark.png after your first run, then remove this comment wrapper.
@@ -107,7 +113,7 @@ This is the easiest way to run AEV. Microsoft signs it, so there is no SmartScre
 
 ### From GitHub
 
-**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
+**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Watch the deep dive](https://youtu.be/Q4u_OuHKCB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
 
 ### Install with PowerShell
 
