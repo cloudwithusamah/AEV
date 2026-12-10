@@ -2,7 +2,13 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
-## [1.4.4] - unreleased
+## [1.4.5] - 2026-12-10
+
+### Fixed
+- **SAML signing certificates showed "Unknown" with no expiry date.** Microsoft Graph often leaves an enterprise app's preferred signing certificate end date empty, so AEV had no date to show. AEV now reads the expiry from the signing certificate itself: the one matching the app's preferred signing thumbprint, or the latest signing certificate if it can't tell. Apps that still have no date are listed after the ones that do, so expiring certificates stay at the top. Thanks to the r/Intune user who reported it with a screenshot.
+- **Defender coverage listed every Windows device as not onboarded on tenants without advanced hunting data.** Defender for Endpoint Plan 1 and Defender for Business don't provide the DeviceInfo table, so the query returned nothing and AEV read that as 0% coverage. An empty result now means coverage is unknown: the tile shows n/a and a note under Data gaps explains why. Devices are now matched to Intune by Entra device ID first and by name second, so renamed devices still match, and only devices Defender reports as onboarded count as covered. Thanks to the user who reported it and checked their tenant.
+
+## [1.4.4] - 2026-12-08
 
 ### Fixed
 - **Every Autopilot device was reported as having no deployment profile.** Microsoft Graph only returns a device's deployment profile status from its beta endpoint, and AEV read the stable one, so the status was always blank. AEV now reads beta (falling back to the stable endpoint if beta is unavailable), counts only devices that are definitely "not assigned", reports failed assignments separately, and shows readable labels such as "Assigned (sync state unknown)". The suggested PowerShell, which had the same problem because the Graph SDK cmdlet leaves the property out, now queries beta directly. Thanks to the user who reported it with a careful investigation.
