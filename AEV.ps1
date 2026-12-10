@@ -1037,6 +1037,8 @@ $CollectorScript = {
 
         # ---- v1.1 demo data ----
         foreach ($dv in $D.Devices) { $dv | Add-Member -NotePropertyName azureADDeviceId -NotePropertyValue (NewId) -Force }
+        $aadByName = @{}; foreach ($dv in $D.Devices) { $aadByName[$dv.deviceName.ToLower()] = $dv.azureADDeviceId }
+        foreach ($m in $D.Mde) { $m | Add-Member -NotePropertyName AadDeviceId -NotePropertyValue $aadByName[($m.DeviceName -split '\.')[0]] -Force }
         $winDev = @($D.Devices | Where-Object { $_.operatingSystem -eq 'Windows' -and $_.isEncrypted })
         $D.BitLocker = @($winDev | Select-Object -Skip 7 | ForEach-Object { [pscustomobject]@{ id = NewId; deviceId = $_.azureADDeviceId; createdDateTime = $_.enrolledDateTime; volumeType = 'operatingSystemVolume' } })
         $countries = @('GB', 'GB', 'GB', 'GB', 'GB', 'GB', 'GB', 'GB', 'IE', 'US', 'SG', 'AE', 'GB', 'GB', 'FR')
@@ -1646,7 +1648,7 @@ $CollectorScript = {
             , $statusList.ToArray()
         }
         Step 'Defender devices' {
-            $hq = 'DeviceInfo | where Timestamp > ago(30d) | summarize arg_max(Timestamp, *) by DeviceId | project DeviceName, OSPlatform, OnboardingStatus, SensorHealthState, ExposureLevel, Timestamp'
+            $hq = 'DeviceInfo | where Timestamp > ago(30d) | summarize arg_max(Timestamp, *) by DeviceId | project DeviceName, OSPlatform, OnboardingStatus, SensorHealthState, ExposureLevel, Timestamp, AadDeviceId'
             $resp = Invoke-Graph 'v1.0/security/runHuntingQuery' -Method Post -Body @{ Query = $hq }
             , @($resp.results)
         }
@@ -2697,11 +2699,17 @@ $CollectorScript = {
         try {
         # ---- Defender for Endpoint coverage (advanced hunting) -------------------------------------------
         $mdeRaw = Rows 'Defender devices'
-        $mdeKnown = Has 'Defender devices'
+        # An empty result means advanced hunting has no Defender for Endpoint device data (no DeviceInfo table, e.g. Plan 1
+        # or Defender for Business), not that no device is onboarded, so coverage is unknown rather than 0%.
+        $mdeKnown = (Has 'Defender devices') -and $mdeRaw.Count -gt 0
+        if ((Has 'Defender devices') -and -not $mdeRaw.Count) { [void]$sync.Notes.Add('Defender devices: advanced hunting returned no Defender for Endpoint device data, so Defender coverage is not shown. This needs devices onboarded to Defender for Endpoint and a licence that includes advanced hunting (Plan 2 or Microsoft 365 E5).') }
         $mdeByName = @{}
+        $mdeById = @{}
         $mdeRows = foreach ($md in $mdeRaw) {
+            $onboarded = "$($md.OnboardingStatus)" -eq 'Onboarded'
             $short = ("$($md.DeviceName)" -split '\.')[0].ToLower()
-            if ($short) { $mdeByName[$short] = $md }
+            if ($short -and $onboarded) { $mdeByName[$short] = $md }
+            if ($md.AadDeviceId -and $onboarded) { $mdeById["$($md.AadDeviceId)".ToLower()] = $md }
             [pscustomobject]@{
                 Device     = $md.DeviceName
                 Platform   = $md.OSPlatform
@@ -2716,7 +2724,8 @@ $CollectorScript = {
         $notInMde = @()
         $mdeCoveragePct = $null
         if ($mdeKnown -and $intuneWindows.Count) {
-            $notInMde = @($intuneWindows | Where-Object { -not $mdeByName.ContainsKey(("$($_.Device)").ToLower()) } | ForEach-Object {
+            # Match on the Entra device ID first (survives renames), then fall back to the short device name.
+            $notInMde = @($intuneWindows | Where-Object { -not (($_._AadId -and $mdeById.ContainsKey("$($_._AadId)".ToLower())) -or $mdeByName.ContainsKey(("$($_.Device)").ToLower())) } | ForEach-Object {
                     [pscustomobject]@{ Device = $_.Device; User = $_.User; Release = $_.Release; LastSync = $_.LastSync; Compliance = $_.Compliance; _Link = $_._Link }
                 })
             $mdeCoveragePct = Get-Pct ($intuneWindows.Count - $notInMde.Count) $intuneWindows.Count
@@ -3416,7 +3425,7 @@ $CollectorScript = {
             [pscustomobject]@{ Name = 'Devices'; Subtitle = 'Intune-managed devices'; Tiles = @($tDev, $tStale, $tWin,
                 (New-Tile 'Not encrypted (Windows)' $winUnencrypted.Count '' $(if ($winUnencrypted.Count) { 'warn' } else { 'good' }) '')
                 (New-Tile 'Personal devices' (@($deviceRows | Where-Object { $_.Ownership -eq 'Personal' }).Count) 'BYOD enrolments' 'info' '')
-                (New-Tile 'Defender coverage' $(if ($null -ne $mdeCoveragePct) { "$mdeCoveragePct%" } else { 'n/a' }) $(if ($null -ne $mdeCoveragePct) { "$($notInMde.Count) active Windows devices not onboarded" } else { 'needs Defender + ThreatHunting.Read.All' }) $(if ($null -eq $mdeCoveragePct) { 'na' } else { Get-State $mdeCoveragePct 98 90 }) '')
+                (New-Tile 'Defender coverage' $(if ($null -ne $mdeCoveragePct) { "$mdeCoveragePct%" } else { 'n/a' }) $(if ($null -ne $mdeCoveragePct) { "$($notInMde.Count) active Windows devices not onboarded" } else { $(if (Has 'Defender devices') { 'no Defender for Endpoint data in advanced hunting' } else { 'needs Defender + ThreatHunting.Read.All' }) }) $(if ($null -eq $mdeCoveragePct) { 'na' } else { Get-State $mdeCoveragePct 98 90 }) '')
                 (New-Tile 'Autopilot devices' $(if (Has 'Autopilot devices') { $autopilotRows.Count } else { 'n/a' }) "$($autopilotNoProfile.Count) without a profile" $(if (-not (Has 'Autopilot devices')) { 'na' } elseif ($autopilotNoProfile.Count) { 'warn' } else { 'info' }) '')
                 (New-Tile 'App install failures' $(if (Has 'App install status') { ($appsFailing | Measure-Object Failed -Sum).Sum } else { 'n/a' }) "across $($appsFailing.Count) apps" $(if (-not (Has 'App install status')) { 'na' } elseif ($appsFailing.Count) { 'warn' } else { 'good' }) '')
             ); Sections = @(
@@ -3425,7 +3434,7 @@ $CollectorScript = {
                 New-Section 'Devices' 'Devices' $deviceRows '' @('Intune devices')
                 New-Section 'CompliancePolicies' 'Compliance policies' $policyRows '' @('Compliance policies')
                 New-Section 'Defender' 'Defender for Endpoint' $mdeRows 'Devices reporting to Microsoft Defender for Endpoint in the last 30 days (advanced hunting).' @('Defender devices')
-                New-Section 'NotInDefender' 'Not onboarded to Defender' $notInMde 'Active Intune Windows devices with no matching Defender device (matched by name).' @('Defender devices', 'Intune devices')
+                New-Section 'NotInDefender' 'Not onboarded to Defender' $notInMde 'Active Intune Windows devices that Defender for Endpoint does not report as onboarded (matched by Entra device ID, then name).' @('Defender devices', 'Intune devices')
                 New-Section 'AppInstalls' 'App install status' $appInstallRows 'Assigned Intune apps, sorted by failed installs.' @('App install status')
                 New-Section 'UpdateRings' 'Windows update rings' $ringRows '' @('Device configurations')
                 New-Section 'Autopilot' 'Autopilot devices' $autopilotRows '' @('Autopilot devices')
