@@ -10175,14 +10175,14 @@ function New-SignInMap {
         $lb = New-Text $it.Name 11 'TextSecondary' 'SemiBold'; $lb.Padding = [Windows.Thickness]::new(3, 0, 3, 1)
         try { Set-Res $lb ([Windows.Controls.TextBlock]::BackgroundProperty) 'CardBg' } catch { }
         $lb.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
-        $w = $lb.DesiredSize.Width; if (-not $w) { $w = $it.Name.Length * 6.4 + 6 }
-        $h = 15.0
-        $spots = @(@(($it.X + $it.R + 3), ($it.Y - $h / 2)), @(($it.X - $it.R - 3 - $w), ($it.Y - $h / 2)), @(($it.X - $w / 2), ($it.Y - $it.R - $h)), @(($it.X - $w / 2), ($it.Y + $it.R)))
+        $lw = $lb.DesiredSize.Width; if (-not $lw) { $lw = $it.Name.Length * 6.4 + 6 }
+        $lh = 15.0
+        $spots = @(@(($it.X + $it.R + 3), ($it.Y - $lh / 2)), @(($it.X - $it.R - 3 - $lw), ($it.Y - $lh / 2)), @(($it.X - $lw / 2), ($it.Y - $it.R - $lh)), @(($it.X - $lw / 2), ($it.Y + $it.R)))
         $placed = $null
         foreach ($pass in 1, 2) {
             if ($pass -eq 2 -and $it.Kind -eq 'Accent' -and $biggest -notcontains $it) { break }
             foreach ($sp0 in $spots) {
-                $rect = @($sp0[0], $sp0[1], ($sp0[0] + $w), ($sp0[1] + $h))
+                $rect = @($sp0[0], $sp0[1], ($sp0[0] + $lw), ($sp0[1] + $lh))
                 if ($rect[0] -lt 0 -or $rect[2] -gt $W -or $rect[1] -lt 0 -or $rect[3] -gt $H) { continue }
                 $clash = $false
                 foreach ($t in $taken) { if (& $overlaps $rect $t) { $clash = $true; break } }
