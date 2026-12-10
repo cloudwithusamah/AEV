@@ -10170,15 +10170,17 @@ function New-SignInMap {
     $taken = New-Object System.Collections.Generic.List[object]
     $overlaps = { param($a, $b) $a[0] -lt $b[2] -and $a[2] -gt $b[0] -and $a[1] -lt $b[3] -and $a[3] -gt $b[1] }
     $order = @($items | Sort-Object Rank, @{ e = { $_.R }; Descending = $true })
+    $biggest = @($items | Sort-Object R -Descending | Select-Object -First 8)
     foreach ($it in $order) {
-        $lb = New-Text $it.Name 11 'TextSecondary' 'SemiBold'
+        $lb = New-Text $it.Name 11 'TextSecondary' 'SemiBold'; $lb.Padding = [Windows.Thickness]::new(3, 0, 3, 1)
+        try { Set-Res $lb ([Windows.Controls.TextBlock]::BackgroundProperty) 'CardBg' } catch { }
         $lb.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
-        $w = $lb.DesiredSize.Width; if (-not $w) { $w = $it.Name.Length * 6.4 }
+        $w = $lb.DesiredSize.Width; if (-not $w) { $w = $it.Name.Length * 6.4 + 6 }
         $h = 15.0
         $spots = @(@(($it.X + $it.R + 3), ($it.Y - $h / 2)), @(($it.X - $it.R - 3 - $w), ($it.Y - $h / 2)), @(($it.X - $w / 2), ($it.Y - $it.R - $h)), @(($it.X - $w / 2), ($it.Y + $it.R)))
         $placed = $null
         foreach ($pass in 1, 2) {
-            if ($pass -eq 2 -and $it.Kind -eq 'Accent') { break }
+            if ($pass -eq 2 -and $it.Kind -eq 'Accent' -and $biggest -notcontains $it) { break }
             foreach ($sp0 in $spots) {
                 $rect = @($sp0[0], $sp0[1], ($sp0[0] + $w), ($sp0[1] + $h))
                 if ($rect[0] -lt 0 -or $rect[2] -gt $W -or $rect[1] -lt 0 -or $rect[3] -gt $H) { continue }
@@ -11172,6 +11174,14 @@ function Save-AevShot {
         $fs = [IO.File]::Create((Join-Path $dir "$Name.$ext")); try { $enc.Save($fs) } finally { $fs.Dispose() }
     } catch { }
 }
+function Find-AevText {
+    # Self-test only: first TextBlock under $Root whose text is $Text.
+    param($Root, [string]$Text)
+    if ($Root -is [Windows.Controls.TextBlock] -and $Root.Text -eq $Text) { return $Root }
+    $n = 0; try { $n = [Windows.Media.VisualTreeHelper]::GetChildrenCount($Root) } catch { }
+    for ($i = 0; $i -lt $n; $i++) { $f = Find-AevText ([Windows.Media.VisualTreeHelper]::GetChild($Root, $i)) $Text; if ($f) { return $f } }
+    $null
+}
 function Invoke-AevSelfTest {
     try { $Window.WindowState = 'Normal'; $Window.Width = 1500; $Window.Height = 940 } catch { }
     Test-AevStep 'model loaded' { if (-not $script:Model) { throw 'no model' } }
@@ -11233,6 +11243,12 @@ function Invoke-AevSelfTest {
     }
     Select-Page 'Dashboards'; Show-Page 'Dashboards'
     foreach ($b in 'Executive', 'Security', 'Cost', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
+    try {
+        Select-Page 'Insights'; Show-Page 'Insights'
+        for ($i = 0; $i -lt 10; $i++) { $Window.Dispatcher.Invoke([action] {}, 'Background') }
+        $t = Find-AevText $Window 'Where sign-ins come from'
+        if ($t) { $t.BringIntoView(); Save-AevShot 'map-signins' }
+    } catch { }
     try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
     try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
     try { Show-GlobalSearch; $Ui.SearchBox.Text = '>'; Update-GlobalSearch; Save-AevShot 'palette'; Hide-GlobalSearch } catch { }
