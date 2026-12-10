@@ -2,6 +2,12 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.6] - 2026-12-10
+
+### Changed
+- **The "Where sign-ins come from" map is easier to read.** Bubbles now sit on a world outline instead of a bare grid, and country names no longer print on top of each other: a label is only drawn where it won't cover another label or bubble, with red and amber countries and the largest bubbles labelled first. Every country still shows its numbers on hover.
+- About 60 more countries can be placed on the map, so fewer end up under "Not plotted".
+
 ## [1.4.5] - 2026-12-10
 
 ### Fixed
