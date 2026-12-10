@@ -10118,6 +10118,14 @@ function Get-CostAnomalies {
     $out
 }
 $CountryGeo = @{
+    CZ = @('Czechia', 49.8, 15.5); TW = @('Taiwan', 23.7, 121); MA = @('Morocco', 32, -6); BS = @('Bahamas', 24.5, -77.5); GY = @('Guyana', 5, -59); AT = @('Austria', 47.5, 14.5); FI = @('Finland', 64, 26)
+    HU = @('Hungary', 47, 19.5); SK = @('Slovakia', 48.7, 19.5); BG = @('Bulgaria', 42.7, 25.5); HR = @('Croatia', 45.2, 15.5); RS = @('Serbia', 44, 21); SI = @('Slovenia', 46.1, 14.8); LT = @('Lithuania', 55.2, 24)
+    LV = @('Latvia', 56.9, 24.6); EE = @('Estonia', 58.6, 25); IS = @('Iceland', 65, -18); LU = @('Luxembourg', 49.8, 6.1); CY = @('Cyprus', 35, 33); MT = @('Malta', 35.9, 14.4); BY = @('Belarus', 53.7, 28)
+    MD = @('Moldova', 47.2, 28.5); GE = @('Georgia', 42.3, 43.4); AM = @('Armenia', 40.1, 45); AZ = @('Azerbaijan', 40.3, 47.6); KZ = @('Kazakhstan', 48, 67); UZ = @('Uzbekistan', 41.4, 64.6); QA = @('Qatar', 25.3, 51.2)
+    KW = @('Kuwait', 29.3, 47.5); BH = @('Bahrain', 26, 50.5); OM = @('Oman', 21, 57); JO = @('Jordan', 31, 36); LB = @('Lebanon', 33.9, 35.9); TN = @('Tunisia', 34, 9); DZ = @('Algeria', 28, 3); GH = @('Ghana', 7.9, -1)
+    ET = @('Ethiopia', 9, 39.5); TZ = @('Tanzania', -6.4, 35); UG = @('Uganda', 1.4, 32.3); MU = @('Mauritius', -20.3, 57.6); LK = @('Sri Lanka', 7.9, 80.7); BD = @('Bangladesh', 23.7, 90.3); NP = @('Nepal', 28.4, 84.1)
+    KH = @('Cambodia', 12.6, 105); MM = @('Myanmar', 21, 96); MO = @('Macao', 22.2, 113.5); MN = @('Mongolia', 46.9, 103.8); PE = @('Peru', -9.2, -75); VE = @('Venezuela', 7, -66); EC = @('Ecuador', -1.8, -78.2)
+    UY = @('Uruguay', -32.5, -55.8); CR = @('Costa Rica', 9.7, -84); PA = @('Panama', 8.5, -80); JM = @('Jamaica', 18.1, -77.3); TT = @('Trinidad and Tobago', 10.7, -61.2); 'DO' = @('Dominican Republic', 18.7, -70.2); PR = @('Puerto Rico', 18.2, -66.5)
     GB = @('United Kingdom', 54, -2); IE = @('Ireland', 53, -8); US = @('United States', 39, -98); CA = @('Canada', 56, -106); FR = @('France', 46, 2); DE = @('Germany', 51, 10); ES = @('Spain', 40, -4)
     IT = @('Italy', 42, 12); NL = @('Netherlands', 52, 5); BE = @('Belgium', 50.5, 4.5); CH = @('Switzerland', 47, 8); SE = @('Sweden', 62, 15); NO = @('Norway', 62, 10); DK = @('Denmark', 56, 10)
     PL = @('Poland', 52, 19); PT = @('Portugal', 39.5, -8); GR = @('Greece', 39, 22); TR = @('Turkey', 39, 35); RU = @('Russia', 60, 90); UA = @('Ukraine', 49, 32); RO = @('Romania', 46, 25)
@@ -10126,34 +10134,75 @@ $CountryGeo = @{
     TH = @('Thailand', 15, 101); VN = @('Vietnam', 16, 107); MY = @('Malaysia', 4, 102); ID = @('Indonesia', -2, 118); PH = @('Philippines', 13, 122); AU = @('Australia', -25, 134); NZ = @('New Zealand', -41, 174)
     BR = @('Brazil', -10, -52); MX = @('Mexico', 23, -102); AR = @('Argentina', -34, -64); CL = @('Chile', -33, -71); CO = @('Colombia', 4, -73); IR = @('Iran', 32, 53); KP = @('North Korea', 40, 127)
 }
+# Simplified Natural Earth 110m land outline (public domain), pre-projected to an 860 x 339 equirectangular frame, 84N to 58S.
+$WorldLandPath = 'M268,329 275,331 267,333 257,331 252,327 260,330 264,326 268,329ZM777,298 784,298 784,301 783,303 779,305 776,299 777,298ZM843,298 846,299 843,304 843,305 840,306 838,310 832,312 828,311 829,308 837,303 841,298 843,298ZM847,287 852,291 856,291 850,299 848,299 848,296 845,295 847,290 842,283 846,285 847,287ZM550,233 550,238 549,238 543,260 538,262 535,260 534,251 536,248 535,242 536,239 544,235 548,229 550,233ZM773,233 777,236 780,246 786,249 788,254 790,254 796,263 797,268 795,276 787,291 780,294 776,292 776,291 773,293 766,291 763,287 760,286 760,283 757,285 759,279 755,284 751,278 744,276 731,277 725,281 716,282 712,284 709,284 705,282 707,277 704,269 701,263 702,264 701,262 703,263 701,259 703,252 703,254 709,250 719,248 724,240 726,241 725,240 730,235 734,234 740,236 742,230 747,229 745,227 746,227 753,230 756,229 757,230 754,236 765,243 769,236 770,227 771,227 773,233ZM727,225 725,225 726,223 731,221 734,221 727,225ZM689,217 695,216 706,221 694,220 682,217 683,215 689,217ZM793,214 788,216 784,214 788,213 790,214 793,210 793,214ZM742,208 743,210 737,209 736,209 736,207 742,208ZM750,203 751,207 754,209 756,206 760,205 775,210 779,214 783,215 782,218 785,222 790,225 783,225 779,220 776,219 771,223 762,220 759,221 761,218 759,213 749,209 748,210 745,207 749,206 746,206 742,203 746,201 750,203ZM729,197 725,200 717,200 719,204 725,202 720,205 724,213 722,213 723,211 720,211 719,207 717,208 718,214 715,213 715,209 714,207 717,199 719,197 724,198 729,197ZM683,215 680,215 675,211 666,196 658,189 658,187 663,188 678,200 677,202 683,208 683,215ZM712,196 714,198 711,199 707,210 704,210 701,208 693,208 690,200 692,196 694,197 700,193 709,184 715,188 710,193 712,196ZM732,180 732,183 731,186 731,183 729,184 730,187 727,186 725,182 723,183 722,184 722,181 730,179 730,177 732,180ZM624,186 622,186 621,184 621,177 623,178 625,183 624,186ZM720,156 722,156 723,160 721,163 721,166 726,168 726,171 725,169 718,167 719,166 717,165 716,161 717,162 718,156 720,156ZM257,153 263,154 267,156 260,157 259,159 252,157 257,156 255,154 257,153ZM694,156 690,156 689,154 693,153 695,154 694,156ZM240,146 253,152 244,153 246,152 241,149 235,146 227,148 233,145 240,146ZM719,146 718,148 717,146 718,142 721,141 719,146ZM752,119 751,121 746,122 748,119 752,119ZM467,109 466,113 463,112 460,111 460,110 467,109ZM452,102 453,107 450,107 449,103 452,102ZM767,112 765,117 758,118 754,121 753,118 743,120 745,121 742,126 739,121 747,116 754,116 757,111 758,113 763,109 765,102 768,102 769,105 767,112ZM774,95 777,95 778,97 772,100 768,99 767,101 764,101 764,99 768,97 769,92 774,95ZM135,85 130,84 123,79 130,80 135,85ZM296,80 294,82 296,81 303,84 303,89 301,89 300,87 298,89 296,87 288,87 293,79 297,77 296,80ZM773,79 776,84 772,83 771,86 773,90 771,89 769,91 770,82 768,77 768,73 771,72 770,71 771,71 773,79ZM414,76 406,77 408,74 407,72 412,69 416,70 414,76ZM423,61 420,63 425,63 423,67 425,67 431,74 434,75 433,77 433,78 416,81 422,78 417,76 420,76 419,73 423,73 423,72 418,70 418,67 417,68 415,65 418,61 423,61ZM227,44 239,48 233,49 231,48 226,50 225,49 222,49 224,48 225,44 227,44ZM395,42 395,43 397,45 385,49 376,48 378,47 373,46 377,45 372,44 374,42 381,44 395,42ZM860,36 872,40 874,42 873,40 879,41 884,43 878,44 877,47 864,44 863,43 860,43 861,44 860,45 854,46 858,50 858,52 845,53 837,58 833,56 821,58 817,61 820,63 820,66 817,67 816,69 817,70 813,71 812,74 809,74 805,79 801,68 802,65 805,62 808,62 821,55 823,51 813,56 811,53 804,54 798,58 800,59 791,60 792,58 788,58 770,60 753,70 760,72 764,71 768,74 768,76 765,85 760,90 752,97 749,98 746,97 735,106 739,113 738,117 732,118 731,113 733,112 728,110 729,106 727,105 719,108 722,104 721,103 712,107 711,108 714,111 722,111 723,112 719,113 715,117 721,125 720,127 722,129 721,133 713,142 707,146 695,149 694,152 693,152 692,149 689,149 683,153 682,155 690,164 691,168 691,173 681,180 681,177 677,175 675,171 671,170 671,169 669,169 667,178 676,187 679,197 672,194 669,185 665,181 665,182 666,173 662,160 658,163 655,162 655,157 648,146 646,146 646,148 638,149 637,152 626,161 622,163 621,176 615,182 606,162 604,150 598,151 595,148 596,146 589,140 577,141 567,139 565,136 561,137 553,134 550,129 545,129 551,141 552,138 553,139 554,143 559,143 565,138 566,143 570,144 573,147 568,152 568,155 562,159 555,161 555,163 546,167 534,170 532,160 523,150 522,144 513,134 513,130 511,135 507,129 515,143 515,145 518,148 520,156 524,163 533,171 532,173 537,176 552,172 552,175 544,190 526,207 524,212 524,221 527,226 527,236 526,239 513,248 515,258 508,262 508,268 502,275 492,282 484,281 477,284 474,281 474,276 466,265 464,253 458,244 459,235 463,229 462,221 458,213 451,203 453,193 450,189 447,190 444,190 440,186 436,186 425,189 419,188 411,190 400,183 395,175 390,171 388,165 391,162 391,157 389,148 396,138 407,129 408,123 413,119 416,115 425,117 434,113 453,111 457,112 455,120 476,128 478,127 478,124 481,122 499,127 504,125 511,127 516,118 516,113 508,114 496,113 493,106 500,102 504,102 510,100 522,103 526,103 530,100 518,93 523,88 514,90 517,93 511,95 508,92 510,91 503,89 499,93 496,99 499,103 493,105 490,103 487,103 488,105 487,105 484,104 487,111 485,110 485,114 484,114 476,104 477,101 461,91 459,92 460,95 474,105 470,104 469,106 471,108 468,110 467,105 451,95 446,98 437,98 437,101 432,103 429,107 430,108 425,113 420,113 417,115 414,112 409,113 409,109 407,108 409,103 408,98 411,96 425,97 427,95 427,91 419,86 419,84 426,84 425,82 428,83 433,81 434,79 439,77 441,74 449,73 451,72 449,68 450,64 455,63 454,65 456,66 453,68 456,72 460,70 464,72 472,70 477,71 481,69 482,63 484,63 488,64 488,61 486,59 500,57 497,56 485,58 481,56 481,50 491,45 487,43 483,44 481,47 473,51 471,54 475,57 470,60 468,67 461,68 455,59 450,61 444,61 442,53 455,47 465,39 476,34 497,31 505,32 502,33 504,34 507,34 526,38 528,41 526,42 509,41 513,43 513,47 518,48 517,46 519,45 525,47 527,46 525,44 531,42 535,43 536,41 534,37 540,38 542,39 539,39 539,41 541,41 558,36 560,36 558,38 570,36 573,38 576,36 573,35 575,34 594,38 595,37 590,35 589,31 597,26 603,27 604,28 602,30 604,32 603,36 606,37 600,42 603,43 609,39 608,37 609,36 606,34 608,32 605,30 609,28 608,27 611,28 610,30 612,31 611,29 615,28 625,29 622,25 637,24 635,23 638,21 671,18 679,15 686,18 695,17 703,19 691,23 700,24 701,25 706,24 724,26 724,25 733,25 737,26 738,28 737,29 744,32 746,29 764,30 762,28 766,27 787,28 795,31 810,31 812,32 812,34 814,35 831,34 835,37 838,36 836,34 837,33 860,36ZM202,36 195,36 192,35 194,34 195,33 202,36ZM214,35 214,37 217,35 221,40 226,36 226,34 233,34 236,35 234,38 236,39 231,42 225,42 221,46 207,52 205,55 204,60 207,60 210,64 233,69 234,73 239,78 242,75 239,70 247,66 242,60 245,58 243,52 254,51 259,55 264,55 264,60 268,62 276,56 283,65 282,66 293,70 297,73 297,76 287,81 271,81 260,89 266,85 275,83 277,84 274,86 276,90 283,91 285,88 287,91 274,97 272,96 272,94 276,92 270,93 261,98 263,101 254,103 258,103 253,103 251,108 250,106 251,109 249,112 248,107 248,110 246,109 248,110 249,116 236,125 239,136 238,140 235,139 232,131 229,129 227,130 224,128 217,128 217,131 215,131 206,130 199,133 197,135 196,147 200,154 204,157 210,156 213,154 214,150 222,149 218,163 227,162 231,164 230,174 235,180 240,178 246,180 251,174 259,171 260,172 258,173 259,179 260,177 259,174 262,173 263,172 267,175 275,176 282,175 280,176 281,177 285,178 285,180 289,181 293,186 301,187 307,191 311,196 310,201 314,201 314,203 316,202 323,204 324,207 334,207 345,213 347,218 346,222 338,232 336,243 332,253 330,255 323,256 316,260 314,262 313,269 301,283 296,284 290,281 294,289 288,293 281,293 282,298 280,298 274,299 275,301 278,302 274,304 273,308 269,309 269,311 273,313 265,322 267,326 261,327 259,329 250,324 249,317 253,313 249,312 252,306 255,307 256,302 255,301 254,304 252,304 255,294 254,289 259,278 262,248 262,244 259,242 248,236 239,218 236,215 236,212 239,207 237,206 237,203 246,191 243,181 240,179 238,181 239,183 237,183 236,182 231,180 227,176 227,178 225,177 225,174 221,169 212,167 204,162 199,163 183,157 178,153 179,149 177,146 169,139 169,137 162,131 158,125 156,125 156,129 169,145 167,146 162,141 162,138 155,134 157,132 154,130 150,122 142,118 133,104 134,92 132,86 136,86 137,88 137,84 126,79 125,76 122,75 110,62 79,55 76,56 76,57 68,59 70,54 62,59 64,60 62,62 52,67 36,71 53,63 55,60 43,60 43,58 39,58 33,54 37,50 46,48 44,47 46,46 36,47 28,44 37,42 44,43 32,37 43,33 56,30 104,36 120,33 122,34 124,32 130,35 133,33 133,35 140,34 155,36 158,37 155,38 167,38 170,40 172,38 170,37 172,37 176,36 188,39 195,39 195,37 197,37 200,38 200,40 205,36 200,33 200,31 203,29 208,30 211,33 209,34 214,35ZM157,26 156,27 165,28 167,26 172,29 173,28 171,26 178,27 180,31 189,34 185,35 185,36 174,36 159,37 153,35 150,34 161,33 148,32 147,31 153,30 145,30 148,27 157,26ZM248,26 239,27 237,25 238,24 248,26ZM223,26 225,27 233,24 237,27 237,29 244,27 253,30 257,30 268,33 270,35 266,36 282,41 277,45 271,42 268,42 267,44 274,47 276,49 275,51 266,48 272,53 260,50 251,46 242,46 244,45 253,44 256,39 241,33 236,34 218,32 216,32 219,31 215,31 215,28 219,25 225,24 223,26ZM190,24 198,25 196,26 199,27 199,29 195,30 185,27 190,27 187,25 190,24ZM207,27 202,29 201,26 202,24 214,24 207,27ZM142,30 136,31 129,29 134,25 132,23 140,23 154,25 145,27 142,30ZM777,20 775,22 762,22 757,21 762,19 777,20ZM195,17 197,18 196,21 189,21 189,20 185,20 185,18 195,17ZM171,19 177,19 176,21 158,23 163,21 152,21 149,21 154,18 169,20 166,18 171,19ZM567,32 558,32 553,29 564,22 563,21 576,18 594,18 570,23 562,28 563,30 567,32ZM204,16 211,17 217,20 236,20 239,21 238,22 209,22 206,18 198,17 204,16ZM152,15 150,18 140,19 137,19 141,17 152,15ZM681,14 668,15 674,11 682,13 681,14ZM474,10 481,12 475,13 471,17 461,14 455,10 474,10ZM491,9 495,9 492,11 474,10 471,9 479,8 491,9ZM552,8 544,10 537,8 552,8ZM669,12 657,12 648,9 659,7 669,10 669,12ZM222,10 225,11 213,14 206,13 207,11 200,10 199,9 204,7 209,7 222,10ZM266,2 282,4 268,6 274,6 260,10 246,11 250,11 248,12 250,13 239,16 244,17 238,19 216,18 216,17 220,16 219,15 227,15 220,13 227,11 222,9 234,8 221,8 211,5 241,2 266,2ZM365,1 380,3 355,5 375,5 377,5 375,7 392,5 401,6 382,9 388,9 383,13 383,15 386,17 378,18 383,19 383,21 381,21 384,23 378,23 381,24 380,25 374,26 377,28 371,28 377,30 378,32 374,32 369,30 370,32 367,33 377,33 364,37 354,38 348,41 335,44 332,49 328,51 329,53 326,57 319,55 312,54 302,43 303,41 301,40 303,37 307,36 308,34 299,34 300,31 307,32 297,29 299,27 293,22 284,19 266,19 259,17 271,16 255,13 273,11 267,9 286,5 310,4 324,6 318,3 326,2 365,1Z'
 function New-SignInMap {
     $rows = @(Get-AnyRows $script:Model 'SignInCountries')
     if (-not $rows.Count) { return (New-Text 'No sign-in data. This needs Entra ID P1 and permission to read sign-in logs.' 13 'TextSecondary' -Wrap) }
-    $W = 860.0; $H = 400.0
+    $W = 860.0; $H = 339.0; $top = 84.0; $bottom = -58.0
     $cv = [Windows.Controls.Canvas]::new(); $cv.Width = $W; $cv.Height = $H; $cv.ClipToBounds = $true
-    for ($lon = -150; $lon -le 150; $lon += 30) { $ln = [Windows.Shapes.Line]::new(); $ln.X1 = ($lon + 180) / 360 * $W; $ln.X2 = $ln.X1; $ln.Y1 = 0; $ln.Y2 = $H; $ln.StrokeThickness = 1; $ln.Opacity = 0.5; Set-Res $ln ([Windows.Shapes.Shape]::StrokeProperty) 'CardBorder'; [void]$cv.Children.Add($ln) }
-    for ($lat = -60; $lat -le 60; $lat += 30) { $ln = [Windows.Shapes.Line]::new(); $ln.Y1 = (90 - $lat) / 180 * $H; $ln.Y2 = $ln.Y1; $ln.X1 = 0; $ln.X2 = $W; $ln.StrokeThickness = $(if ($lat -eq 0) { 1.5 } else { 1 }); $ln.Opacity = 0.5; Set-Res $ln ([Windows.Shapes.Shape]::StrokeProperty) 'CardBorder'; [void]$cv.Children.Add($ln) }
+    try {
+        $land = [Windows.Shapes.Path]::new(); $land.Data = [Windows.Media.Geometry]::Parse($WorldLandPath); $land.Opacity = 0.13
+        Set-Res $land ([Windows.Shapes.Shape]::FillProperty) 'TextPrimary'; [void]$cv.Children.Add($land)
+    }
+    catch { }
     $byName = @{}; foreach ($k in $CountryGeo.Keys) { $byName[$CountryGeo[$k][0].ToLower()] = $CountryGeo[$k] }
     $max = [math]::Max(1, (@($rows | ForEach-Object { [double]"0$($_.SignIns)" }) | Measure-Object -Maximum).Maximum)
     $unplaced = @()
+    $items = New-Object System.Collections.Generic.List[object]
     foreach ($r in ($rows | Sort-Object { [double]"0$($_.SignIns)" } -Descending)) {
         $c = "$($r.Country)".Trim(); $geo = $null
         if ($CountryGeo.ContainsKey($c.ToUpper())) { $geo = $CountryGeo[$c.ToUpper()] } elseif ($byName.ContainsKey($c.ToLower())) { $geo = $byName[$c.ToLower()] }
-        if (-not $geo) { $unplaced += "$c ($($r.SignIns))"; continue }
+        if (-not $geo) { $unplaced += "$(if ($c) { $c } else { 'Unknown' }) ($($r.SignIns))"; continue }
         $failPct = [double]"0$($r.FailedPercent)"
-        $size = 14 + 46 * [math]::Sqrt([double]"0$($r.SignIns)" / $max)
-        $x = ($geo[2] + 180) / 360 * $W; $y = (90 - $geo[1]) / 180 * $H
-        $dot = [Windows.Shapes.Ellipse]::new(); $dot.Width = $size; $dot.Height = $size; $dot.Opacity = 0.78; $dot.StrokeThickness = 2
+        $size = 12 + 40 * [math]::Sqrt([double]"0$($r.SignIns)" / $max)
+        $x = ($geo[2] + 180) / 360 * $W; $y = ($top - [math]::Max($bottom, [math]::Min($top, $geo[1]))) / ($top - $bottom) * $H
         $kind = if ($failPct -ge 50) { 'Bad' } elseif ($failPct -ge 15) { 'Warn' } else { 'Accent' }
+        $dot = [Windows.Shapes.Ellipse]::new(); $dot.Width = $size; $dot.Height = $size; $dot.Opacity = 0.82; $dot.StrokeThickness = 1.5
         Set-Res $dot ([Windows.Shapes.Shape]::FillProperty) $kind; Set-Res $dot ([Windows.Shapes.Shape]::StrokeProperty) 'CardBg'
         $dot.ToolTip = "$($geo[0]): $($r.SignIns) sign-ins, $($r.Failed) failed ($failPct%), $($r.Users) user(s)"
         Set-CanvasPos $dot ($x - $size / 2) ($y - $size / 2); [void]$cv.Children.Add($dot)
-        $lb = New-Text "$($geo[0])" 11 'TextSecondary' 'SemiBold'; Set-CanvasPos $lb ($x + $size / 2 + 3) ($y - 8); [void]$cv.Children.Add($lb)
         try { Add-GrowOnLoad $dot 'Pop' } catch { }
+        $items.Add([pscustomobject]@{ Name = "$($geo[0])"; X = $x; Y = $y; R = $size / 2; Kind = $kind; Rank = $(if ($kind -eq 'Accent') { 1 } else { 0 }) })
+    }
+    # Labels: red and amber first, then by size. A label is only drawn where it doesn't cover another label or bubble,
+    # so close neighbours (much of Europe, the Gulf, South East Asia) keep their names on hover instead of overprinting.
+    $taken = New-Object System.Collections.Generic.List[object]
+    $overlaps = { param($a, $b) $a[0] -lt $b[2] -and $a[2] -gt $b[0] -and $a[1] -lt $b[3] -and $a[3] -gt $b[1] }
+    $order = @($items | Sort-Object Rank, @{ e = { $_.R }; Descending = $true })
+    $biggest = @($items | Sort-Object R -Descending | Select-Object -First 8)
+    foreach ($it in $order) {
+        $lb = New-Text $it.Name 11 'TextSecondary' 'SemiBold'; $lb.Padding = [Windows.Thickness]::new(3, 0, 3, 1)
+        try { Set-Res $lb ([Windows.Controls.TextBlock]::BackgroundProperty) 'CardBg' } catch { }
+        $lb.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
+        $lw = $lb.DesiredSize.Width; if (-not $lw) { $lw = $it.Name.Length * 6.4 + 6 }
+        $lh = 15.0
+        $spots = @(@(($it.X + $it.R + 3), ($it.Y - $lh / 2)), @(($it.X - $it.R - 3 - $lw), ($it.Y - $lh / 2)), @(($it.X - $lw / 2), ($it.Y - $it.R - $lh)), @(($it.X - $lw / 2), ($it.Y + $it.R)))
+        $placed = $null
+        foreach ($pass in 1, 2) {
+            if ($pass -eq 2 -and $it.Kind -eq 'Accent' -and $biggest -notcontains $it) { break }
+            foreach ($sp0 in $spots) {
+                $rect = @($sp0[0], $sp0[1], ($sp0[0] + $lw), ($sp0[1] + $lh))
+                if ($rect[0] -lt 0 -or $rect[2] -gt $W -or $rect[1] -lt 0 -or $rect[3] -gt $H) { continue }
+                $clash = $false
+                foreach ($t in $taken) { if (& $overlaps $rect $t) { $clash = $true; break } }
+                if (-not $clash -and $pass -eq 1) {
+                    foreach ($o in $items) {
+                        if ($o -eq $it) { continue }
+                        if (& $overlaps $rect @(($o.X - $o.R), ($o.Y - $o.R), ($o.X + $o.R), ($o.Y + $o.R))) { $clash = $true; break }
+                    }
+                }
+                if (-not $clash) { $placed = $rect; break }
+            }
+            if ($placed) { break }
+        }
+        if (-not $placed) { continue }
+        $taken.Add($placed)
+        Set-CanvasPos $lb $placed[0] $placed[1]; [void]$cv.Children.Add($lb)
     }
     $sp = [Windows.Controls.StackPanel]::new()
-    $vb = [Windows.Controls.Viewbox]::new(); $vb.Stretch = 'Uniform'; $vb.MaxHeight = 420; $vb.Child = $cv; [void]$sp.Children.Add($vb)
-    [void]$sp.Children.Add((New-Text ("Bubble size shows sign-in volume over the last 7 days. Amber means 15% or more failed, red means half or more. Hover for numbers." + $(if ($unplaced.Count) { " Not plotted: $($unplaced -join ', ')." } else { '' })) 12 'TextTertiary' -Wrap))
+    $vb = [Windows.Controls.Viewbox]::new(); $vb.Stretch = 'Uniform'; $vb.MaxHeight = 380; $vb.Child = $cv; [void]$sp.Children.Add($vb)
+    [void]$sp.Children.Add((New-Text ("Bubble size shows sign-in volume over the last 7 days. Amber means 15% or more failed, red means half or more. Hover a bubble for its numbers; where countries sit close together, only the larger or riskier ones are labelled." + $(if ($unplaced.Count) { " Not plotted: $($unplaced -join ', ')." } else { '' })) 12 'TextTertiary' -Wrap))
     $sp
 }
 function New-PathChain {
@@ -11125,6 +11174,14 @@ function Save-AevShot {
         $fs = [IO.File]::Create((Join-Path $dir "$Name.$ext")); try { $enc.Save($fs) } finally { $fs.Dispose() }
     } catch { }
 }
+function Find-AevText {
+    # Self-test only: first TextBlock under $Root whose text is $Text.
+    param($Root, [string]$Text)
+    if ($Root -is [Windows.Controls.TextBlock] -and $Root.Text -eq $Text) { return $Root }
+    $n = 0; try { $n = [Windows.Media.VisualTreeHelper]::GetChildrenCount($Root) } catch { }
+    for ($i = 0; $i -lt $n; $i++) { $f = Find-AevText ([Windows.Media.VisualTreeHelper]::GetChild($Root, $i)) $Text; if ($f) { return $f } }
+    $null
+}
 function Invoke-AevSelfTest {
     try { $Window.WindowState = 'Normal'; $Window.Width = 1500; $Window.Height = 940 } catch { }
     Test-AevStep 'model loaded' { if (-not $script:Model) { throw 'no model' } }
@@ -11186,6 +11243,16 @@ function Invoke-AevSelfTest {
     }
     Select-Page 'Dashboards'; Show-Page 'Dashboards'
     foreach ($b in 'Executive', 'Security', 'Cost', 'Trends') { Switch-Dashboard $b; Save-AevShot "board-$b" }
+    try {
+        Select-Page 'Insights'; Show-Page 'Insights'
+        for ($i = 0; $i -lt 10; $i++) { $Window.Dispatcher.Invoke([action] {}, 'Background') }
+        $t = Find-AevText $Window 'Where sign-ins come from'
+        $sv = $script:Pages['Insights']
+        if ($t -and $sv -is [Windows.Controls.ScrollViewer]) {
+            $pt = $t.TranslatePoint([Windows.Point]::new(0, 0), $sv)
+            $sv.ScrollToVerticalOffset($sv.VerticalOffset + $pt.Y - 20); Save-AevShot 'map-signins'
+        }
+    } catch { }
     try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
     try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
     try { Show-GlobalSearch; $Ui.SearchBox.Text = '>'; Update-GlobalSearch; Save-AevShot 'palette'; Hide-GlobalSearch } catch { }
