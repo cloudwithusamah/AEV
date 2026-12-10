@@ -1601,7 +1601,7 @@ $CollectorScript = {
             }
             catch { , (Invoke-Graph "v1.0/applications?`$select=$sel&`$top=999" -All) }
         }
-        Step 'Enterprise apps' { , (Invoke-Graph 'v1.0/servicePrincipals?$select=id,appId,displayName,tags,preferredSingleSignOnMode,preferredTokenSigningKeyEndDateTime,servicePrincipalType,accountEnabled,appOwnerOrganizationId&$top=999' -All) }
+        Step 'Enterprise apps' { , (Invoke-Graph 'v1.0/servicePrincipals?$select=id,appId,displayName,tags,preferredSingleSignOnMode,preferredTokenSigningKeyEndDateTime,preferredTokenSigningKeyThumbprint,keyCredentials,servicePrincipalType,accountEnabled,appOwnerOrganizationId&$top=999' -All) }
         Step 'Service health' { , (Invoke-Graph 'v1.0/admin/serviceAnnouncement/healthOverviews?$select=service,status' -All) }
         Step 'Service issues' { , (Invoke-Graph "v1.0/admin/serviceAnnouncement/issues?`$filter=isResolved eq false" -All) }
         Step 'Message centre' { , (Invoke-Graph 'v1.0/admin/serviceAnnouncement/messages' -All -Max 500) }
@@ -2163,6 +2163,18 @@ $CollectorScript = {
         $enterpriseApps = @($sps | Where-Object { @($_.tags) -contains 'WindowsAzureActiveDirectoryIntegratedApp' })
         $samlRows = foreach ($sp in ($sps | Where-Object { $_.preferredSingleSignOnMode -eq 'saml' })) {
             $end = ConvertTo-DateSafe $sp.preferredTokenSigningKeyEndDateTime
+            if ($null -eq $end) {
+                # preferredTokenSigningKeyEndDateTime is often empty, so read the signing certificate itself:
+                # the active one matches preferredTokenSigningKeyThumbprint, otherwise take the latest signing certificate.
+                $signKeys = @($sp.keyCredentials | Where-Object { $_ -and $_.usage -eq 'Verify' -and $_.endDateTime })
+                $active = $null
+                if ($sp.preferredTokenSigningKeyThumbprint) {
+                    # customKeyIdentifier is the thumbprint as base64; the preferred thumbprint is hex
+                    $active = $signKeys | Where-Object { try { ([BitConverter]::ToString([Convert]::FromBase64String("$($_.customKeyIdentifier)")) -replace '-') -eq "$($sp.preferredTokenSigningKeyThumbprint)" } catch { $false } } | Select-Object -First 1
+                }
+                if (-not $active) { $active = $signKeys | Sort-Object { ConvertTo-DateSafe $_.endDateTime } -Descending | Select-Object -First 1 }
+                if ($active) { $end = ConvertTo-DateSafe $active.endDateTime }
+            }
             $days = Get-DaysUntil $end
             [pscustomobject]@{
                 App = $sp.displayName; AppId = $sp.appId; Enabled = [bool]$sp.accountEnabled
@@ -2171,7 +2183,7 @@ $CollectorScript = {
                 _Link = "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ManagedAppMenuBlade/~/SignOn/objectId/$($sp.id)/appId/$($sp.appId)"
             }
         }
-        $samlRows = @($samlRows | Sort-Object DaysLeft)
+        $samlRows = @($samlRows | Sort-Object @{ e = { $null -eq $_.DaysLeft } }, DaysLeft)
         $samlAttention = @($samlRows | Where-Object { $_.Enabled -and $_.Status -in 'Expired', 'Expiring' })
         $ssoModeRows = foreach ($grp in ($enterpriseApps | Group-Object { if ($_.preferredSingleSignOnMode) { $_.preferredSingleSignOnMode } else { 'none / OIDC' } } | Sort-Object Count -Descending)) {
             [pscustomobject]@{ SsoMode = (ConvertTo-Words $grp.Name); Apps = $grp.Count }
