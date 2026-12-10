@@ -11247,7 +11247,11 @@ function Invoke-AevSelfTest {
         Select-Page 'Insights'; Show-Page 'Insights'
         for ($i = 0; $i -lt 10; $i++) { $Window.Dispatcher.Invoke([action] {}, 'Background') }
         $t = Find-AevText $Window 'Where sign-ins come from'
-        if ($t) { $t.BringIntoView(); Save-AevShot 'map-signins' }
+        $sv = $script:Pages['Insights']
+        if ($t -and $sv -is [Windows.Controls.ScrollViewer]) {
+            $pt = $t.TranslatePoint([Windows.Point]::new(0, 0), $sv)
+            $sv.ScrollToVerticalOffset($sv.VerticalOffset + $pt.Y - 20); Save-AevShot 'map-signins'
+        }
     } catch { }
     try { Show-FindingDialog (@(Get-AllFindings)[0]); Save-AevShot 'dialog-finding'; Hide-AevDialog } catch { }
     try { Show-SetupCheck; Save-AevShot 'dialog-setup'; Hide-AevDialog } catch { }
