@@ -2,6 +2,17 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.7] - 2026-12-14
+
+### Fixed
+- **Your own app registration now signs in with only the permissions you consented.** AEV used to request its full list of 25 permissions at every sign-in, so a reduced, read-only app registration showed non-admin users an "Approval required" prompt they couldn't get past. With a custom client ID AEV now asks only for what an admin has already consented on that app, and anything left out shows under Data gaps, as the documentation describes. The default Microsoft Graph Command Line Tools sign-in is unchanged.
+- **`MailboxSettings.Read` is no longer requested at an interactive sign-in.** It only works with app-only sign-in, which still uses it for the external forwarding check.
+- **Single-tenant app registrations failed with `AADSTS50194` when the tenant was left blank.** A tenant ID is now required whenever a client ID is set: Settings won't save without one, sign-in explains what to add, and the hint no longer says to leave it blank.
+- **The built-in app registration script missed the Windows sign-in broker redirect URI,** so sign-in failed with `AADSTS900971`. The script now adds both `http://localhost` and `ms-appx-web://Microsoft.AAD.BrokerPlugin/<client-id>`, and reminds you to grant admin consent.
+- Common sign-in errors (`AADSTS50194`, `AADSTS900971`, `AADSTS50011`, `AADSTS7000218`) now come with a plain-English fix, and PERMISSIONS.md has a troubleshooting table and explains how to use a reduced permission set.
+
+Thanks to the user who tested the Store version with a dedicated read-only app registration and reported all three.
+
 ## [1.4.6] - 2026-12-10
 
 ### Changed

@@ -28,13 +28,19 @@ AEV uses **delegated, read-only** Microsoft Graph permissions. Delegated means A
 | `ThreatHunting.Read.All` | Defender for Endpoint coverage (advanced hunting) |
 | `BitLockerKey.ReadBasic.All` | Which devices have a BitLocker recovery key escrowed (key metadata only, never the key itself) |
 | `TeamworkDevice.Read.All` | Teams Rooms and Teams device health |
-| `MailboxSettings.Read` | Inbox rules that forward mail to external addresses. **App-only sign-in only:** with an interactive sign-in Microsoft Graph lets AEV read just your own mailbox, so AEV skips this check and says so under Data gaps. It runs in scheduled reports that sign in with a certificate. |
+| `MailboxSettings.Read` | Inbox rules that forward mail to external addresses. **App-only sign-in only, never requested at an interactive sign-in:** with an interactive sign-in Microsoft Graph lets AEV read just your own mailbox, so AEV skips this check and says so under Data gaps. It runs in scheduled reports that sign in with a certificate. |
 | `InformationProtectionPolicy.Read` | Published sensitivity labels |
 | `ConsentRequest.Read.All` | Pending admin consent requests |
 
 `AuditLog.Read.All` also covers the new sign-in heatmap, legacy authentication, guest invitation and PIM activation views (last 7 to 90 days of audit data, which needs Entra ID P1). `Policy.Read.All` covers app consent settings.
 
 If you consented to AEV 1.0, sign out and in again so Entra asks for the new permissions. Anything not granted shows up under **Data gaps** and the rest of AEV keeps working.
+
+### Using a reduced permission set
+
+You don't have to grant every permission above. With your own app registration (Option B below), AEV signs in asking only for the permissions an admin has already consented on that app (Microsoft Graph's `.default` scope), so users never see an "Approval required" prompt for permissions you left out. Each permission you leave out simply shows its views under **Data gaps**.
+
+With the default Microsoft Graph Command Line Tools app there's no app-level consent to fall back on, so AEV requests the full read-only list above.
 | `Mail.Send` *(only with `-Report -MailTo`)* | Emailing scheduled reports |
 
 ## Directory role
@@ -63,18 +69,31 @@ By default AEV signs in through Microsoft's first-party *Microsoft Graph Command
 
 This gives you an auditable, dedicated app that you can limit to named users.
 
+The quickest way is AEV's built-in script: the **Read-only app registration** admin tool on the Overview page copies a PowerShell script that creates the app with both redirect URIs and the read-only permissions. To set it up by hand:
+
 1. **Entra admin centre → App registrations → New registration.** Name: `AEV - Azure Estate Viewer`. Supported account types: *this organisational directory only*.
-2. **Authentication → Add a platform → Mobile and desktop applications.** Add these redirect URIs:
-   - `http://localhost`
-   - `ms-appx-web://Microsoft.AAD.BrokerPlugin/<your-client-id>`
-3. **API permissions → Add → Microsoft Graph → Delegated.** Add every permission in the table above, then **Grant admin consent**.
+2. **Authentication → Add a platform → Mobile and desktop applications.** Add **both** of these redirect URIs. Without them sign-in fails with `AADSTS900971` (no reply address):
+   - `http://localhost` (browser sign-in)
+   - `ms-appx-web://Microsoft.AAD.BrokerPlugin/<your-client-id>` (the Windows sign-in broker, used by the Microsoft Store version)
+3. **API permissions → Add → Microsoft Graph → Delegated.** Add the permissions from the table above that you want AEV to have (all of them, or a reduced set), then **Grant admin consent**.
 4. **Enterprise applications → AEV → Properties.** Set *Assignment required* to **Yes**, then assign the users or groups who should use AEV.
-5. In AEV, open **Settings → App registration (client ID)** and paste the client ID, or run:
+5. In AEV, open **Settings**, paste the client ID into **App registration (client ID)** and your tenant ID or domain into **Tenant**, or run:
    ```powershell
    .\AEV.ps1 -ClientId <client-id> -TenantId <tenant-id>
    ```
 
+The tenant is required with your own app registration. A single-tenant app can't sign in through Microsoft's shared `/common` endpoint, so leaving it blank fails with `AADSTS50194`.
+
 No client secret or certificate is needed. AEV is a public client and uses interactive sign-in.
+
+### Sign-in errors
+
+| Error | Fix |
+|---|---|
+| `AADSTS50194` | Add your tenant ID or domain in **Settings → Tenant**. |
+| `AADSTS900971` or `AADSTS50011` | Add both redirect URIs from step 2. |
+| `AADSTS7000218` | Set **Allow public client flows** to *Yes* under Authentication. |
+| "Approval required" | You're on AEV 1.4.6 or earlier, which requested every permission. Update to 1.4.7 or later, or grant admin consent for the full list. |
 
 ## Azure view (optional)
 
