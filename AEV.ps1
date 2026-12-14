@@ -151,7 +151,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.6'
+$AppVersion  = '1.4.7'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -293,10 +293,43 @@ $Scopes = @(
     'ThreatHunting.Read.All'
     'BitLockerKey.ReadBasic.All'
     'TeamworkDevice.Read.All'
-    'MailboxSettings.Read'
     'InformationProtectionPolicy.Read'
     'ConsentRequest.Read.All'
 )
+# MailboxSettings.Read is only useful app-only (Graph lets a delegated sign-in read just your own
+# inbox rules), so it's never requested at an interactive sign-in. Grant it as an application permission.
+$AppOnlyScopes = @('MailboxSettings.Read')
+
+# The scopes to ask for at an interactive sign-in. With your own app registration AEV asks for
+# '.default': exactly the permissions an admin has already consented on that app, so a reduced
+# permission set never triggers a consent prompt. Anything not granted shows under Data gaps.
+# With Microsoft Graph Command Line Tools there is no app-level consent to fall back on, so the
+# full read-only list is requested.
+function Get-AevSignInScopes {
+    param([string]$ClientId, [string[]]$Extra = @())
+    if ($ClientId) { return @('https://graph.microsoft.com/.default') }
+    @($Scopes) + @($Extra)
+}
+
+# A custom app registration is normally single-tenant, which can't sign in through /common.
+function Assert-AevTenantForClient {
+    param([string]$TenantId, [string]$ClientId)
+    if ($ClientId -and -not $TenantId) {
+        throw 'A tenant ID is needed when you use your own app registration. Single-tenant app registrations cannot sign in without one. Add your tenant ID or domain in Settings > Tenant (or use -TenantId), then sign in again.'
+    }
+}
+
+# Plain-English help for the sign-in errors people hit when setting up their own app registration.
+function Get-AevSignInHint {
+    param([string]$Message)
+    switch -Regex ($Message) {
+        'AADSTS50194' { return 'Your app registration is single-tenant, so AEV needs your tenant ID. Add it in Settings > Tenant and sign in again.' }
+        'AADSTS900971|AADSTS50011|reply address|redirect' { return "Your app registration is missing a redirect URI. In Entra admin centre > App registrations > your app > Authentication > Mobile and desktop applications, add both:`n  http://localhost`n  ms-appx-web://Microsoft.AAD.BrokerPlugin/<your-client-id>" }
+        'AADSTS7000218|AADSTS700016' { return 'Check the client ID, and that "Allow public client flows" is set to Yes under Authentication on your app registration.' }
+        'AADSTS65001|consent' { return 'An admin needs to grant consent for the app registration (API permissions > Grant admin consent), then sign in again.' }
+    }
+    ''
+}
 
 # ---------------------------------------------------------------------------------------------
 # Settings (%APPDATA%\AEV\settings.json) - command-line parameters win for this session
@@ -3956,15 +3989,18 @@ function Invoke-AevHeadless {
         $connect['TenantId'] = $tid; $connect['ClientId'] = $cid; $connect['CertificateThumbprint'] = $CertificateThumbprint
     }
     else {
-        $connect['Scopes'] = @($Scopes) + $(if ($MailTo) { @('Mail.Send') } else { @() })
+        Assert-AevTenantForClient $tid $cid
+        $connect['Scopes'] = Get-AevSignInScopes $cid $(if ($MailTo) { @('Mail.Send') } else { @() })
         if ($tid) { $connect['TenantId'] = $tid }
         if ($cid) { $connect['ClientId'] = $cid }
     }
     if ($Demo) { Write-Host "AEV $AppVersion - building a report from the built-in demo tenant..."; $ctx = $null }
     else {
         Write-Host "AEV $AppVersion - signing in..."
-        if ($CertificateThumbprint -or $ManagedIdentity) { Connect-MgGraph @connect } else { Use-AevBrowserSignIn { Connect-MgGraph @connect } }
+        try { if ($CertificateThumbprint -or $ManagedIdentity) { Connect-MgGraph @connect } else { Use-AevBrowserSignIn { Connect-MgGraph @connect } } }
+        catch { $hint = Get-AevSignInHint "$($_.Exception.Message) $($_.ErrorDetails.Message)"; if ($hint) { throw "$($_.Exception.Message) $hint" } else { throw } }
         $ctx = Get-MgContext
+        if ($MailTo -and $cid -and -not $CertificateThumbprint -and -not $ManagedIdentity -and @($ctx.Scopes) -notcontains 'Mail.Send') { Write-Warning 'Your app registration has no consented Mail.Send permission, so the report may not email. Add Mail.Send (delegated) and grant admin consent.' }
     }
     $sync = [hashtable]::Synchronized(@{
             Status = ''; Step = 0; Total = 1; Done = $false; Model = $null; Fatal = $null
@@ -5355,7 +5391,7 @@ if ($Report) {
                     <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="18" VerticalAlignment="Center" Margin="0,0,16,0"/>
                     <StackPanel VerticalAlignment="Center">
                       <TextBlock Style="{StaticResource SettingTitle}" Text="Tenant"/>
-                      <TextBlock Style="{StaticResource SettingText}" Text="Optional tenant ID or domain. Leave blank to use your account's home tenant."/>
+                      <TextBlock Style="{StaticResource SettingText}" Text="Tenant ID or domain. Optional with the default sign-in. Required if you use your own app registration below."/>
                     </StackPanel>
                   </DockPanel>
                 </Border>
@@ -5365,7 +5401,7 @@ if ($Report) {
                     <TextBlock Text="&#xE8D7;" FontFamily="{StaticResource IconFont}" FontSize="18" VerticalAlignment="Center" Margin="0,0,16,0"/>
                     <StackPanel VerticalAlignment="Center">
                       <TextBlock Style="{StaticResource SettingTitle}" Text="App registration (client ID)"/>
-                      <TextBlock Style="{StaticResource SettingText}" Text="Optional. Use your own Entra app registration instead of Microsoft Graph Command Line Tools. See docs/PERMISSIONS.md."/>
+                      <TextBlock Style="{StaticResource SettingText}" Text="Optional. Use your own Entra app registration instead of Microsoft Graph Command Line Tools. AEV then signs in with only the permissions consented on it. Needs a tenant ID and both redirect URIs: http://localhost and ms-appx-web://Microsoft.AAD.BrokerPlugin/&lt;client-id&gt;."/>
                     </StackPanel>
                   </DockPanel>
                 </Border>
@@ -8670,6 +8706,7 @@ function Save-SettingsFromView {
         $script:Settings[$c.Key] = $n
         $script:SessionOverrides.Remove($c.Key)
     }
+    if ($Ui.SetClient.Text.Trim() -and -not $Ui.SetTenant.Text.Trim()) { Show-Toast 'Add your tenant ID or domain too. Your own app registration needs it to sign in.' 'Warn'; return }
     $script:Settings.TenantId = $Ui.SetTenant.Text.Trim(); $script:SessionOverrides.Remove('TenantId')
     $script:Settings.ClientId = $Ui.SetClient.Text.Trim(); $script:SessionOverrides.Remove('ClientId')
     $script:Settings.Currency = $(if ($Ui.SetCurrency.Text.Trim()) { $Ui.SetCurrency.Text.Trim() } else { '$' })
@@ -10649,8 +10686,12 @@ Connect-MgGraph -Scopes 'Application.ReadWrite.All' -NoWelcome
     requiredResourceAccess = @(@{ resourceAppId = `$graphAppId; resourceAccess = `$access })
 }
 `$app = Invoke-MgGraphRequest -Method POST -Uri 'https://graph.microsoft.com/v1.0/applications' -Body (`$body | ConvertTo-Json -Depth 6) -ContentType 'application/json'
-"Created. Client ID: `$(`$app.appId)"
-"Next: in AEV open Settings, paste this Client ID and your tenant ID, then sign in and approve the consent prompt once."
+# The Windows sign-in broker needs its own redirect URI, which includes the new client ID
+`$redirect = @{ publicClient = @{ redirectUris = @('http://localhost', "ms-appx-web://Microsoft.AAD.BrokerPlugin/`$(`$app.appId)") } }
+Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/applications/`$(`$app.id)" -Body (`$redirect | ConvertTo-Json -Depth 4) -ContentType 'application/json' | Out-Null
+"Created. Client ID: `$(`$app.appId)   Tenant ID: `$((Get-MgContext).TenantId)"
+"Next: in the Entra admin centre open App registrations > 'AEV (read-only)' > API permissions and select Grant admin consent."
+"Then in AEV open Settings, paste the Client ID and the Tenant ID, and sign in. AEV only uses the permissions you consent, so you can remove any you don't want first."
 "To remove AEV's access later, delete the app registration 'AEV (read-only)' in the Entra admin centre."
 "@
     $body = [Windows.Controls.StackPanel]::new()
@@ -10845,10 +10886,13 @@ function Invoke-SignIn {
         $Ui.StatusText.Text = 'Waiting for sign-in...'
         $Ui.BtnSignIn.IsEnabled = $false
         $Window.Dispatcher.Invoke([action] {}, 'Background')
-        $params = @{ Scopes = $Scopes; NoWelcome = $true; ErrorAction = 'Stop' }
-        $t = Get-AevSetting 'TenantId'; if ($t) { $params['TenantId'] = $t }
-        $c = Get-AevSetting 'ClientId'; if ($c) { $params['ClientId'] = $c }
-        Use-AevBrowserSignIn { Connect-MgGraph @params }
+        $t = Get-AevSetting 'TenantId'; $c = Get-AevSetting 'ClientId'
+        Assert-AevTenantForClient $t $c
+        $params = @{ Scopes = (Get-AevSignInScopes $c); NoWelcome = $true; ErrorAction = 'Stop' }
+        if ($t) { $params['TenantId'] = $t }
+        if ($c) { $params['ClientId'] = $c }
+        try { Use-AevBrowserSignIn { Connect-MgGraph @params } }
+        catch { $hint = Get-AevSignInHint "$($_.Exception.Message) $($_.ErrorDetails.Message)"; if ($hint) { throw "$($_.Exception.Message)`n`n$hint" } else { throw } }
         Start-Collection
     }
     catch { Set-Busy $false; Show-Error $_ }
