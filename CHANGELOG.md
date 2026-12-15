@@ -2,6 +2,14 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.8] - 2026-12-15
+
+### Fixed
+- **Conditional Access What If showed "Platform not in scope" for policies with no platform condition** ([#23](https://github.com/cloudwithusamah/AEV/issues/23)). An empty platform condition was read as a list with one blank entry, so the policy looked limited to specific platforms and users it protects were shown as unprotected. Blank entries are now dropped from the platform, app and client app lists.
+- **The "No MFA registered" attack path never appeared for privileged users** ([#24](https://github.com/cloudwithusamah/AEV/issues/24)). MFA status is stored as Yes or No but was compared with a true/false value, so the check never matched. Admins known to have no MFA registered now show up as an attack path.
+
+Thanks to @peshke for reporting both, with the cause and a fix.
+
 ## [1.4.7] - 2026-12-14
 
 ### Fixed

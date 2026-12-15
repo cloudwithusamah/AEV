@@ -151,7 +151,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.7'
+$AppVersion  = '1.4.8'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -2993,7 +2993,7 @@ $CollectorScript = {
                         $c = $_.conditions
                         [pscustomobject]@{ Name = $_.displayName; State = "$($_.state)"
                             IncUsers = @($c.users.includeUsers); ExcUsers = @($c.users.excludeUsers); IncGroups = @($c.users.includeGroups); ExcGroups = @($c.users.excludeGroups); IncRoles = @($c.users.includeRoles); ExcRoles = @($c.users.excludeRoles)
-                            Apps = @($c.applications.includeApplications); ExcApps = @($c.applications.excludeApplications); Platforms = @($c.platforms.includePlatforms); ExcPlatforms = @($c.platforms.excludePlatforms); ClientApps = @($c.clientAppTypes)
+                            Apps = @($c.applications.includeApplications | Where-Object { $_ }); ExcApps = @($c.applications.excludeApplications | Where-Object { $_ }); Platforms = @($c.platforms.includePlatforms | Where-Object { $_ }); ExcPlatforms = @($c.platforms.excludePlatforms | Where-Object { $_ }); ClientApps = @($c.clientAppTypes | Where-Object { $_ })
                             Locations = $(if ($c.locations) { @($c.locations.includeLocations) } else { @() })
                             Grant = @($_.grantControls.builtInControls | Where-Object { $_ }); Operator = "$($_.grantControls.operator)"; Strength = "$($_.grantControls.authenticationStrength.displayName)"
                             Session = $(if ($_.sessionControls.signInFrequency) { "Sign-in every $($_.sessionControls.signInFrequency.value) $($_.sessionControls.signInFrequency.type)" } else { '' }) }
@@ -10096,7 +10096,7 @@ function Get-AttackPaths {
         $first = $g.Group[0]; $who = "$($first.Principal)"; $key = "$($g.Name)".ToLower()
         $roleTxt = (@($g.Group | Select-Object -ExpandProperty Role -Unique | Select-Object -First 2) -join ', ')
         $isUser = "$($first.PrincipalType)" -notmatch 'Service|App|Group'
-        if ($isUser -and $first.MfaRegistered -eq $false -and -not $seen["mfa$key"]) { $seen["mfa$key"] = 1; $paths.Add([pscustomobject]@{ Sev = 0; Steps = @($who, 'No MFA registered', $roleTxt, 'One stolen password gives full control'); Fix = 'Register MFA for this admin today, then require phishing-resistant MFA for admin roles.' }) }
+        if ($isUser -and $first.MfaRegistered -eq 'No' -and -not $seen["mfa$key"]) { $seen["mfa$key"] = 1; $paths.Add([pscustomobject]@{ Sev = 0; Steps = @($who, 'No MFA registered', $roleTxt, 'One stolen password gives full control'); Fix = 'Register MFA for this admin today, then require phishing-resistant MFA for admin roles.' }) }
         if ($risky.ContainsKey($key)) { $paths.Add([pscustomobject]@{ Sev = 0; Steps = @($who, "Flagged risky ($($risky[$key]))", $roleTxt, 'A possibly compromised account holds admin rights'); Fix = 'Investigate the risk in Entra ID Protection, reset credentials and revoke sessions.' }) }
         if ($legacy.ContainsKey($key)) { $paths.Add([pscustomobject]@{ Sev = 1; Steps = @($who, "Signs in with $($legacy[$key])", 'MFA bypassed', $roleTxt); Fix = 'Stop this admin using legacy protocols and block legacy authentication with Conditional Access.' }) }
         if (-not $isUser -and "$($first.PrincipalType)" -match 'Service|App') { $paths.Add([pscustomobject]@{ Sev = 1; Steps = @("App: $who", 'Secret or certificate is the only protection', $roleTxt, 'Anyone holding the secret is an admin'); Fix = 'Check this app still needs the role, keep its credentials short-lived, and prefer a managed identity.' }) }
