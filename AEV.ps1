@@ -126,7 +126,7 @@ if ($Report -and $Host.Name -like '*PS2EXE*') {
 
 # Accept "-Format Html,Pdf" and "-MailTo a@x,b@y" as one argument (how Task Scheduler passes them).
 $Format = @($Format | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ })
-foreach ($fx in $Format) { if ($fx -notin 'Html', 'Pdf', 'Xlsx', 'Csv', 'Json', 'JsonRaw', 'Md', 'Board') { Write-Error "Unknown -Format '$fx'. Use Html, Pdf, Xlsx, Csv, Json, JsonRaw, Md or Board."; return } }
+foreach ($fx in $Format) { if ($fx -notin 'Html', 'Pdf', 'Xlsx', 'Csv', 'Json', 'JsonRaw', 'Md', 'Board', 'UiModel') { Write-Error "Unknown -Format '$fx'. Use Html, Pdf, Xlsx, Csv, Json, JsonRaw, Md or Board."; return } }
 if ($MailTo) { $MailTo = @($MailTo | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
 
@@ -238,6 +238,21 @@ if (-not $script:GraphModuleMissing) {
     }
 }
 
+# Native helper for the 2.0 window: its title bar is web content, so dragging starts a native caption drag.
+if (-not ('AevDrag' -as [type])) {
+    try {
+        Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AevDrag {
+    [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    public static void Begin(IntPtr hwnd) { ReleaseCapture(); SendMessage(hwnd, 0xA1, (IntPtr)2, IntPtr.Zero); }
+}
+'@
+    }
+    catch { }
+}
 # Native helpers: rounded window corners (Windows 11) and our own taskbar identity/icon.
 if (-not ('AevNative2' -as [type])) {
     try {
@@ -967,7 +982,7 @@ $CollectorScript = {
             $i++
             $mm = Pick $winModels
             $win10 = Chance 0.17
-            $osv = if ($win10) { '10.0.19045.' + (5000 + $rng.Next(400)) } elseif (Chance 0.7) { '10.0.26100.' + (2000 + $rng.Next(400)) } else { '10.0.22631.' + (4000 + $rng.Next(400)) }
+            $osv = if ($win10) { '10.0.19045.' + $(if (Chance 0.58) { 5247 } else { Pick @(5131, 5011, 4894) }) } elseif (Chance 0.7) { '10.0.26100.' + $(if (Chance 0.74) { 2454 } else { Pick @(2314, 2161, 2033) }) } else { '10.0.22631.' + $(if (Chance 0.68) { 4602 } else { Pick @(4460, 4317) }) }
             $stale = Chance 0.035
             $state = if ($stale) { 'noncompliant' } elseif (Chance 0.045) { 'noncompliant' } elseif (Chance 0.015) { 'inGracePeriod' } else { 'compliant' }
             $devices.Add([pscustomobject]@{ id = NewId; deviceName = ('HBL-{0}{1:D4}' -f $(if ($win10) { 'W10-' } else { 'LT-' }), $i); operatingSystem = 'Windows'; osVersion = $osv; complianceState = $state; lastSyncDateTime = (Iso $(if ($stale) { 35 + $rng.Next(120) } else { $rng.NextDouble() * 2 })); enrolledDateTime = (Iso (60 + $rng.Next(900))); userPrincipalName = $u.userPrincipalName; manufacturer = $mm[0]; model = $mm[1]; isEncrypted = -not (Chance 0.025); managedDeviceOwnerType = 'company'; serialNumber = ('PF{0}' -f $rng.Next(100000, 999999)); managementAgent = $(if (Chance 0.3) { 'configurationManagerClientMdm' } else { 'mdm' }) })
@@ -1356,6 +1371,50 @@ $CollectorScript = {
     # Doc links are Microsoft Learn searches, so they keep working when Microsoft moves pages.
     function Get-LearnUrl { param([string]$Terms) 'https://learn.microsoft.com/search/?terms=' + [uri]::EscapeDataString($Terms) }
     $Guidance = @(
+        @{ Match = 'Users can consent to any app'
+            Why = 'Consent phishing tricks a user into granting a malicious app access to their mail and files. No password or MFA prompt is needed after that, and the access survives a password reset.'
+            How = 'In Entra open Enterprise applications > Consent and permissions, allow user consent only for verified publishers with low-risk permissions (or not at all), and turn on the admin consent workflow.'
+            Doc = 'configure how users consent to applications'
+            Ps = "Get-MgPolicyAuthorizationPolicy | Select-Object -ExpandProperty DefaultUserRolePermissions | Select-Object PermissionGrantPoliciesAssigned" }
+        @{ Match = 'inbox rule\(s\) forward mail to external'
+            Why = 'A forwarding rule is one of the first things an attacker sets up after taking over a mailbox, and it keeps sending mail out after the password is changed. It is also a quiet data-loss route.'
+            How = 'Check each rule with the person, remove the ones they did not create, and block automatic external forwarding in the outbound spam policy for everyone who does not need it.'
+            Doc = 'configure outbound spam policy automatic forwarding'
+            Ps = "Get-Mailbox -ResultSize Unlimited | ForEach-Object { Get-InboxRule -Mailbox `$_.UserPrincipalName } | Where-Object { `$_.ForwardTo -or `$_.RedirectTo -or `$_.ForwardAsAttachmentTo }" }
+        @{ Match = 'no BitLocker recovery key in Entra'
+            Why = 'If one of these devices locks at start-up, the helpdesk has no key to unlock it and the data on it is lost.'
+            How = 'Use an Intune disk encryption policy that requires the recovery key to be backed up to Entra ID before encryption, or run BackupToAAD-BitLockerKeyProtector on the devices already encrypted.'
+            Doc = 'Intune BitLocker recovery key backup Entra ID'
+            Ps = "`$v = Get-BitLockerVolume -MountPoint `$env:SystemDrive; BackupToAAD-BitLockerKeyProtector -MountPoint `$env:SystemDrive -KeyProtectorId (`$v.KeyProtector | Where-Object KeyProtectorType -eq 'RecoveryPassword').KeyProtectorId" }
+        @{ Match = 'on the latest patch for their release'
+            Why = 'Monthly updates close vulnerabilities that are already being used. Devices a month or more behind are the ones attackers find first.'
+            How = 'Check the update rings and Windows Autopatch reports for devices that are stuck, set a quality update deadline of a few days, and look at devices that have not restarted.'
+            Doc = 'Windows Update for Business reports Intune quality update deadline'
+            Ps = "Get-MgDeviceManagementManagedDevice -Filter `"operatingSystem eq 'Windows'`" -All | Group-Object OsVersion | Sort-Object Count -Descending | Select-Object Name, Count" }
+        @{ Match = 'privileged account\(s\) are synced from on-premises'
+            Why = 'An admin account synced from AD can be taken over from on-premises: whoever controls AD controls that cloud admin too. Microsoft recommends cloud-only accounts for privileged roles.'
+            How = 'Create cloud-only admin accounts (name@tenant.onmicrosoft.com), move the role assignments to them, and remove the roles from the synced accounts.'
+            Doc = 'protect Microsoft 365 from on-premises attacks cloud-only admin accounts'
+            Ps = "Get-MgDirectoryRole -All | ForEach-Object { Get-MgDirectoryRoleMemberAsUser -DirectoryRoleId `$_.Id -Property UserPrincipalName,OnPremisesSyncEnabled } | Where-Object OnPremisesSyncEnabled" }
+        @{ Match = 'have no phishing-resistant MFA'
+            Why = 'Push notifications and codes can be phished in real time by attacker-in-the-middle kits. Passkeys, Windows Hello and FIDO2 keys cannot, which is why they are expected for admins.'
+            How = 'Register a passkey or Windows Hello for Business for each admin, then add a Conditional Access policy that requires the phishing-resistant authentication strength for admin roles.'
+            Doc = 'Conditional Access require phishing-resistant MFA for administrators'
+            Ps = "Get-MgReportAuthenticationMethodUserRegistrationDetail -All | Where-Object { `$_.IsAdmin -and -not (`$_.MethodsRegistered -match 'fido2|windowsHelloForBusiness|passKey') } | Select-Object UserPrincipalName, MethodsRegistered" }
+        @{ Match = 'admin account\(s\) are also licensed daily-use'
+            Why = 'An admin who reads email and browses the web with the same account is one phishing click away from giving away the tenant.'
+            How = 'Give each admin a separate, unlicensed admin account with no mailbox and keep the daily-use account free of admin roles.'
+            Doc = 'separate admin accounts Microsoft 365 privileged access'
+            Ps = "Get-MgDirectoryRoleMemberAsUser -DirectoryRoleId (Get-MgDirectoryRole -Filter `"displayName eq 'Global Administrator'`").Id -Property UserPrincipalName,AssignedLicenses | Where-Object { `$_.AssignedLicenses }" }
+        @{ Match = 'admin consent request workflow is off'
+            Why = 'With user consent restricted and no request workflow, people get a dead end and look for workarounds. The workflow sends their request to an admin instead.'
+            How = 'In Entra open Enterprise applications > Admin consent settings, turn on admin consent requests and choose who reviews them.'
+            Doc = 'configure admin consent workflow'
+            Ps = "Get-MgPolicyAdminConsentRequestPolicy | Select-Object IsEnabled, Reviewers" }
+        @{ Match = 'Teams Rooms device\(s\) are unhealthy or offline'
+            Why = 'A room that is offline means a meeting that cannot start, usually found out five minutes before it matters.'
+            How = 'Open the Teams Rooms Pro or Teams admin centre for each device, check its network and sign-in account, and restart it remotely if it is stuck.'
+            Doc = 'Teams Rooms device health monitoring' }
         @{ Match = 'Apple MDM push certificate'
             Why = 'Intune uses the Apple push certificate to talk to every iPhone, iPad and Mac. When it expires, devices stop checking in, and renewing with a different Apple ID means re-enrolling every device.'
             How = 'In Intune open Devices > Enrollment > Apple > Apple MDM Push certificate, download the CSR, renew it at identity.apple.com with the SAME Apple ID, and upload the new certificate.'
@@ -4210,7 +4269,7 @@ function ConvertTo-AevExportObject {
         # schema 2: findings with their guidance, snapshot history for trends, and the Conditional Access
         # model the 360 pages and What If use
         findings      = @(foreach ($f in (Get-AevFindingRows $m)) {
-                [ordered]@{ severity = "$($f.Severity)"; area = "$($f.Area)"; finding = "$($f.Finding)"; detail = "$($f.Detail)"; why = "$($f._Why)"; how = "$($f._How)"; doc = "$($f._Doc)"; powershell = "$($f._Ps)" }
+                [ordered]@{ key = ("$($f.Area)|" + ("$($f.Finding)" -replace '\d+(\.\d+)?', 'N')); severity = "$($f.Severity)"; originalSeverity = $(if ($f.PSObject.Properties['_OrigSeverity']) { "$($f._OrigSeverity)" } else { "$($f.Severity)" }); area = "$($f.Area)"; finding = "$($f.Finding)"; detail = $(if ($f.PSObject.Properties['_OrigDetail']) { "$($f._OrigDetail)" } else { "$($f.Detail)" }); why = "$($f._Why)"; how = "$($f._How)"; doc = "$($f._Doc)"; powershell = "$($f._Ps)" }
             })
         history       = $(if ($m.History) { ConvertTo-AevExportValue $m.History } else { @() })
         caModel       = $(if ($m.CaEval) { ConvertTo-AevExportValue $m.CaEval } else { $null })
@@ -4533,6 +4592,11 @@ function Invoke-AevHeadless {
     & $CollectorScript $sync $cfg
     if (-not $sync.Model) { throw "Collection failed: $($sync.Fatal)" }
     $m = $sync.Model
+    if ($Demo) {
+        # the demo tenant comes with its Azure estate and 64 Arc servers, as in the app
+        $azSync = [hashtable]::Synchronized(@{ Status = ''; Done = $false; Result = $null; Fatal = $null })
+        try { & $AzureCollectorScript $azSync @{ Token = 'demo'; Version = $AppVersion; Demo = $true; RequiredTags = "$($script:Settings.RequiredTags)" }; if ($azSync.Result) { Merge-AevAzure $m $azSync.Result } } catch { Write-Warning "Demo Azure data: $($_.Exception.Message)" }
+    }
     $script:HeadlessAlerts = @(Get-AevNotifications $m $script:Settings.Notify)
     foreach ($al in $script:HeadlessAlerts) { Write-Warning "ALERT: $al" }
     $base = Join-Path $outDir ('AEV-{0}-{1}' -f (Get-SafeFileName $m.TenantName), (Get-Date -Format 'yyyyMMdd-HHmm'))
@@ -4546,6 +4610,7 @@ function Invoke-AevHeadless {
             'Json' { [IO.File]::WriteAllText("$base.json", (ConvertTo-AevJson $m), ([Text.UTF8Encoding]::new($false))); $written.Add("$base.json") }
             'JsonRaw' { $m | ConvertTo-Json -Depth 8 | Set-Content -Path "$base-raw.json" -Encoding UTF8; $written.Add("$base-raw.json") }
             'Md' { [IO.File]::WriteAllText("$base.md", (ConvertTo-AevMarkdown $m), ([Text.UTF8Encoding]::new($false))); $written.Add("$base.md") }
+            'UiModel' { [IO.File]::WriteAllText("$base-ui.json", ((Get-AevUiPayload $m -Demo:$Demo) | ConvertTo-Json -Depth 12 -Compress), ([Text.UTF8Encoding]::new($false))); $written.Add("$base-ui.json") }
             'Board' {
                 $bh = Add-AevBranding (ConvertTo-AevBoardHtml $m)
                 [IO.File]::WriteAllText("$base-board.html", $bh, ([Text.UTF8Encoding]::new($false)))
@@ -4583,7 +4648,7 @@ function Get-AevHealthScore {
     # when something is fixed (the old straight-line score sat at 0 for any busy tenant).
     param([int]$High, [int]$Medium, [int]$Low)
     $penalty = (10 * $High) + (3 * $Medium) + $Low
-    [int][math]::Round(100 / (1 + ($penalty / 100)))
+    [int][math]::Round(100 / (1 + ($penalty / 200)))
 }
 function ConvertTo-AevHash {
     param($Value)
@@ -4801,6 +4866,765 @@ function Get-AevNotifications {
     $a = Num $prev 'CisPct'; $b = Num $cur 'CisPct'
     if ($Rules.CisDrop -and $null -ne $a -and $null -ne $b -and $b -lt $a) { $out.Add("CIS benchmark score fell from $a% to $b%") }
     $out
+}
+
+$AzureCollectorScript = {
+    param($sync, $cfg)
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    $arm = 'https://management.azure.com'
+    $errs = @{}
+    function Invoke-Arm {
+        param([string]$Path, [string]$Method = 'Get', $Body = $null)
+        if ($cfg.Demo) { Start-Sleep -Milliseconds 40; return (Get-DemoArm $Path $Method $Body) }
+        $uri = if ($Path -like 'https://*') { $Path } else { "$arm$Path" }
+        $h = @{ Authorization = "Bearer $($cfg.Token)" }
+        for ($attempt = 1; $attempt -le 4; $attempt++) {
+            try {
+                $p = @{ Method = $Method; Uri = $uri; Headers = $h; TimeoutSec = 120; UserAgent = "AEV/$($cfg.Version)" }
+                if ($null -ne $Body) { $p['Body'] = ($Body | ConvertTo-Json -Depth 10 -Compress); $p['ContentType'] = 'application/json' }
+                return Invoke-RestMethod @p
+            }
+            catch {
+                $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+                if (($code -eq 429 -or $code -ge 500) -and $attempt -lt 4) { Start-Sleep -Seconds (5 * $attempt); continue }
+                $msg = $_.ErrorDetails.Message
+                try { $j = $msg | ConvertFrom-Json; if ($j.error.message) { $msg = $j.error.message } } catch { }
+                if (-not $msg) { $msg = $_.Exception.Message }
+                throw "HTTP $code - $msg"
+            }
+        }
+    }
+
+    # Demo Azure estate (fictional). Shaped like ARM / Resource Graph responses.
+    $AzDemo = @{ Data = $null }
+    function New-AzDemoData {
+        $rng = [System.Random]::new(4242)
+        $now = [datetime]::UtcNow
+        function Pick { param($Arr) $Arr[$rng.Next($Arr.Count)] }
+        function Chance { param([double]$P) $rng.NextDouble() -lt $P }
+        $subs = @(
+            [pscustomobject]@{ subscriptionId = '11111111-1111-4111-8111-111111111111'; displayName = 'HBL-Prod-UKSouth'; state = 'Enabled' }
+            [pscustomobject]@{ subscriptionId = '22222222-2222-4222-8222-222222222222'; displayName = 'HBL-Hybrid-Arc'; state = 'Enabled' }
+            [pscustomobject]@{ subscriptionId = '33333333-3333-4333-8333-333333333333'; displayName = 'HBL-DevTest'; state = 'Enabled' }
+            [pscustomobject]@{ subscriptionId = '44444444-4444-4444-8444-444444444444'; displayName = 'HBL-Connectivity'; state = 'Enabled' }
+        )
+        $D = @{ Subs = $subs }
+        $D.Cost = @{ '11111111-1111-4111-8111-111111111111' = 18420.55; '22222222-2222-4222-8222-222222222222' = 2310.10; '33333333-3333-4333-8333-333333333333' = 3954.80; '44444444-4444-4444-8444-444444444444' = 6120.35 }
+        $D.Types = @(@('microsoft.compute/disks', 96), @('microsoft.network/networkinterfaces', 61), @('microsoft.hybridcompute/machines', 64), @('microsoft.compute/virtualmachines', 38), @('microsoft.storage/storageaccounts', 27), @('microsoft.network/networksecuritygroups', 24), @('microsoft.keyvault/vaults', 9), @('microsoft.network/publicipaddresses', 11), @('microsoft.web/sites', 14), @('microsoft.sql/servers/databases', 12), @('microsoft.recoveryservices/vaults', 4), @('microsoft.network/virtualnetworks', 6) | ForEach-Object { [pscustomobject]@{ type = $_[0]; Count = $_[1] } })
+        $loc = @('uksouth', 'uksouth', 'ukwest', 'westeurope')
+        $D.Vms = @(1..38 | ForEach-Object {
+                $sid = (Pick @($subs[0], $subs[0], $subs[2])).subscriptionId
+                $name = ('hbl-{0}-{1:D2}' -f (Pick @('app', 'web', 'sql', 'file', 'avd', 'ctx', 'dc', 'print')), $_)
+                [pscustomobject]@{ name = $name; resourceGroup = 'rg-' + ($name -replace '-\d+$', ''); subscriptionId = $sid; location = (Pick $loc); size = (Pick @('Standard_D4s_v5', 'Standard_D2s_v5', 'Standard_E8s_v5', 'Standard_B2ms')); os = $(if ($name -match 'sql|dc|file|print|ctx') { 'Windows' } else { Pick @('Windows', 'Linux') }); power = $(if ($_ -in 7, 19, 31) { 'VM stopped' } elseif (Chance 0.15) { 'VM deallocated' } else { 'VM running' }); id = "/subscriptions/$sid/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/$name" }
+            })
+        $osList = @('Windows Server 2022 Datacenter', 'Windows Server 2022 Datacenter', 'Windows Server 2022 Standard', 'Windows Server 2019 Datacenter', 'Windows Server 2019 Standard', 'Windows Server 2016 Standard', 'Windows Server 2016 Datacenter', 'Windows Server 2012 R2 Standard', 'Windows Server 2025 Datacenter', 'Ubuntu 22.04', 'Red Hat Enterprise Linux 9.4')
+        $sidArc = $subs[1].subscriptionId
+        $D.Arc = @(1..64 | ForEach-Object {
+                $os = Pick $osList
+                if ($_ -in 3, 17) { $os = 'Windows Server 2012 R2 Standard' }
+                if ($_ -in 5, 9, 22, 30, 41, 48, 55) { $os = 'Windows Server 2016 Standard' }
+                $linux = $os -notmatch 'Windows'
+                $role = if ($linux) { Pick @('web', 'proxy', 'mon', 'app') } else { Pick @('file', 'app', 'sql', 'dc', 'print', 'rds', 'mgmt', 'cert') }
+                $name = ('{0}-{1}-{2:D2}' -f (Pick @('LON', 'LON', 'LON', 'MAN', 'EDI', 'DUB', 'SGP', 'DXB')), $role.ToUpper(), $_)
+                $status = if ($_ -in 12, 27, 44) { 'Disconnected' } elseif ($_ -eq 59) { 'Expired' } else { 'Connected' }
+                $agent = if ($_ -in 8, 33, 50, 61) { '1.39.02628.1214' } else { Pick @('1.49.03012.2010', '1.49.03012.2010', '1.48.02963.1950') }
+                [pscustomobject]@{ name = $name; resourceGroup = 'rg-arc-' + $name.Substring(0, 3).ToLower(); subscriptionId = $sidArc; location = 'uksouth'; status = $status; os = $os; osSku = $os; osType = $(if ($linux) { 'linux' } else { 'windows' }); osVersion = $(if ($linux) { '5.15' } else { '10.0.' + (Pick @('17763', '20348', '14393', '26100')) }); lastChange = $now.AddDays(-1 * $(if ($status -eq 'Connected') { $rng.Next(30) } else { 8 + $rng.Next(40) })).ToString('o'); agent = $agent; domain = $(if ($linux) { '' } else { 'corp.harbourline.example' }); cores = (Pick @(2, 4, 4, 8, 16)); memGB = (Pick @(8, 16, 16, 32, 64)); cloud = $(if (Chance 0.1) { 'AWS' } else { 'N/A' }); id = "/subscriptions/$sidArc/resourceGroups/rg-arc/providers/Microsoft.HybridCompute/machines/$name" }
+            })
+        $ext = New-Object System.Collections.Generic.List[object]
+        $patch = New-Object System.Collections.Generic.List[object]
+        $esu = New-Object System.Collections.Generic.List[object]
+        $sql = New-Object System.Collections.Generic.List[object]
+        $k = 0
+        foreach ($m in $D.Arc) {
+            $k++
+            $mid = $m.id.ToLower()
+            $win = $m.osType -eq 'windows'
+            if (-not ($k -in 14, 36, 52)) { $ext.Add([pscustomobject]@{ machineId = $mid; name = $(if ($win) { 'AzureMonitorWindowsAgent' } else { 'AzureMonitorLinuxAgent' }); state = $(if ($k -eq 21) { 'Failed' } else { 'Succeeded' }); publisher = 'Microsoft.Azure.Monitor'; extType = $(if ($win) { 'AzureMonitorWindowsAgent' } else { 'AzureMonitorLinuxAgent' }); version = '1.30' }) }
+            if (-not ($k -in 6, 14, 29, 36, 47)) { $ext.Add([pscustomobject]@{ machineId = $mid; name = $(if ($win) { 'MDE.Windows' } else { 'MDE.Linux' }); state = $(if ($k -eq 38) { 'Failed' } else { 'Succeeded' }); publisher = 'Microsoft.Azure.AzureDefenderForServers'; extType = $(if ($win) { 'MDE.Windows' } else { 'MDE.Linux' }); version = '1.0' }) }
+            if ($m.status -eq 'Connected') {
+                $crit = if ($m.os -match '2012|2016') { $rng.Next(0, 4) } elseif (Chance 0.12) { $rng.Next(1, 3) } else { 0 }
+                $patch.Add([pscustomobject]@{ machineId = $mid; critical = $crit; security = $(if (Chance 0.35) { $rng.Next(1, 6) } else { 0 }); other = $rng.Next(0, 9); rebootPending = (Chance 0.1); assessed = $now.AddHours(-1 * $rng.Next(2, 30)).ToString('o'); assessStatus = 'Succeeded' })
+            }
+            if ($m.os -match '2016') { $esu.Add([pscustomobject]@{ machineId = $mid; esu = $(if ($k -in 5, 22, 41) { 'Assigned' } else { 'NotAssigned' }); eligibility = 'Eligible' }) }
+            elseif ($m.os -match '2012') { $esu.Add([pscustomobject]@{ machineId = $mid; esu = 'NotAssigned'; eligibility = 'Eligible' }) }
+            elseif ($win) { $esu.Add([pscustomobject]@{ machineId = $mid; esu = ''; eligibility = 'Ineligible' }) }
+            if ($m.name -match '-SQL-') { $sql.Add([pscustomobject]@{ name = "$($m.name)\MSSQLSERVER"; hostId = $mid; version = (Pick @('SQL Server 2019', 'SQL Server 2022', 'SQL Server 2016')); edition = (Pick @('Standard', 'Enterprise')); status = 'Connected'; license = (Pick @('PAYG', 'Paid', 'LicenseOnly')); subscriptionId = $sidArc; id = "$($m.id)/sqlinstance" }) }
+        }
+        $D.Ext = $ext.ToArray(); $D.Patch = $patch.ToArray(); $D.Esu = $esu.ToArray(); $D.Sql = $sql.ToArray()
+        $D.Advisor = @(
+            @('Cost', 'High', 'Right-size or shut down underutilised virtual machines', 'Resize to a smaller SKU', 'hbl-app-04', 6240),
+            @('Cost', 'High', 'Buy reserved virtual machine instances to save money over pay-as-you-go', 'Purchase a 3-year reservation', 'HBL-Prod-UKSouth', 14800),
+            @('Cost', 'Medium', 'Delete unattached managed disks', 'Delete the disk', 'disk-old-app-01', 410),
+            @('Security', 'High', 'Machines should have vulnerability findings resolved', 'Remediate the findings', 'LON-FILE-05', $null),
+            @('Security', 'High', 'Storage accounts should restrict network access', 'Configure firewall rules', 'sthblarchive01', $null),
+            @('Security', 'Medium', 'Key vaults should have soft delete enabled', 'Enable soft delete', 'kv-hbl-legacy', $null),
+            @('HighAvailability', 'Medium', 'Use Availability zones for better resiliency', 'Deploy across zones', 'hbl-sql-03', $null),
+            @('HighAvailability', 'Medium', 'Enable Backups on your virtual machines', 'Enable backup', 'hbl-web-11', $null),
+            @('OperationalExcellence', 'Low', 'Enable diagnostic settings on key vaults', 'Send logs to Log Analytics', 'kv-hbl-prod', $null),
+            @('Performance', 'Low', 'Upgrade to Premium SSD for better performance', 'Change disk SKU', 'hbl-sql-02', $null)
+        ) | ForEach-Object { [pscustomobject]@{ category = $_[0]; impact = $_[1]; problem = $_[2]; solution = $_[3]; resource = $_[4]; subscriptionId = $subs[0].subscriptionId; savings = $_[5]; currency = $(if ($_[5]) { 'GBP' } else { '' }) } }
+        $D.Disks = @(1..6 | ForEach-Object { [pscustomobject]@{ name = "disk-orphan-$_"; resourceGroup = 'rg-legacy'; subscriptionId = $subs[(($_ % 2) * 2)].subscriptionId; location = 'uksouth'; sizeGB = (Pick @(128, 256, 512, 1024)); sku = (Pick @('Premium_LRS', 'StandardSSD_LRS')); id = "/subscriptions/x/resourceGroups/rg-legacy/providers/Microsoft.Compute/disks/disk-orphan-$_" } })
+        $D.Pips = @(1..3 | ForEach-Object { [pscustomobject]@{ name = "pip-unused-$_"; resourceGroup = 'rg-network'; subscriptionId = $subs[3].subscriptionId; location = 'uksouth'; sku = 'Standard'; id = "/subscriptions/x/resourceGroups/rg-network/providers/Microsoft.Network/publicIPAddresses/pip-unused-$_" } })
+
+        # ---- v1.1 demo Azure data ----
+        $conn = @($D.Arc | Where-Object { $_.status -eq 'Connected' })
+        $runs = New-Object System.Collections.Generic.List[object]
+        $k = 0
+        foreach ($m in $conn) {
+            $k++
+            if ($k % 9 -eq 0) { continue }
+            foreach ($x in 1..(1 + $rng.Next(4))) {
+                $failed = ($k % 13 -eq 0 -and $x -eq 1)
+                $runs.Add([pscustomobject]@{ machineId = $m.id.ToLower(); start = $now.AddDays(-(($x - 1) * 7 + $rng.Next(3))).AddHours(-$rng.Next(12)).ToString('o'); status = $(if ($failed) { 'Failed' } elseif (Chance 0.08) { 'CompletedWithWarnings' } else { 'Succeeded' }); installed = $(if ($failed) { 0 } else { $rng.Next(1, 9) }); failed = $(if ($failed) { $rng.Next(1, 4) } else { 0 }); pending = $rng.Next(0, 2); reboot = (Pick @('Completed', 'NotNeeded', 'Required')); by = (Pick @('Platform', 'User')) })
+            }
+        }
+        $D.PatchRuns = $runs.ToArray()
+        $D.Mcfg = @(
+            [pscustomobject]@{ id = "/subscriptions/$sidArc/resourcegroups/rg-patching/providers/microsoft.maintenance/maintenanceconfigurations/mc-servers-wave1"; name = 'mc-servers-wave1'; scope = 'InGuestPatch'; recur = '1Month Second Tuesday Offset4'; start = '2026-01-17 22:00'; duration = '03:55'; tz = 'GMT Standard Time'; subscriptionId = $sidArc }
+            [pscustomobject]@{ id = "/subscriptions/$sidArc/resourcegroups/rg-patching/providers/microsoft.maintenance/maintenanceconfigurations/mc-servers-wave2"; name = 'mc-servers-wave2'; scope = 'InGuestPatch'; recur = '1Month Second Tuesday Offset11'; start = '2026-01-24 22:00'; duration = '03:55'; tz = 'GMT Standard Time'; subscriptionId = $sidArc }
+            [pscustomobject]@{ id = "/subscriptions/$sidArc/resourcegroups/rg-patching/providers/microsoft.maintenance/maintenanceconfigurations/mc-domain-controllers"; name = 'mc-domain-controllers'; scope = 'InGuestPatch'; recur = '1Month Second Tuesday Offset5'; start = '2026-01-18 02:00'; duration = '02:00'; tz = 'GMT Standard Time'; subscriptionId = $sidArc }
+        )
+        $k = 0
+        $D.Massign = @($conn | ForEach-Object { $k++; if ($k % 6 -ne 0) { [pscustomobject]@{ machineId = $_.id.ToLower(); cfg = $(if ($_.name -match '-DC-') { $D.Mcfg[2].id } elseif ($k % 2) { $D.Mcfg[0].id } else { $D.Mcfg[1].id }) } } })
+        $k = 0
+        $D.Backup = @(@($D.Vms | ForEach-Object { $k++; if ($k % 5 -ne 0) { [pscustomobject]@{ src = $_.id.ToLower(); item = $_.name; status = $(if ($k -in 6, 17) { 'Failed' } elseif ($k -eq 23) { 'CompletedWithWarnings' } else { 'Completed' }); last = $now.AddHours(-$rng.Next(4, 30)).ToString('o'); health = 'Passed'; vault = 'rsv-hbl-uks-prod'; policy = (Pick @('DefaultPolicy', 'Enhanced-Daily-30d', 'Enhanced-Daily-90d')); workload = 'VM' } } }) +
+            @(1..3 | ForEach-Object { [pscustomobject]@{ src = "/subscriptions/x/sql/db$_"; item = "hbl-sql-0$_;MSSQLSERVER;PracticeDB$_"; status = 'Completed'; last = $now.AddHours(-3).ToString('o'); health = 'Passed'; vault = 'rsv-hbl-uks-prod'; policy = 'SQL-Hourly-Log'; workload = 'SQLDataBase' } }))
+        $D.Resv = @(
+            [pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'RI-D4sv5-UKS-3yr'; reservedResourceType = 'VirtualMachines'; skuDescription = 'Standard_D4s_v5'; quantity = 12; expiryDateTime = $now.AddDays(410).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 96.4 }) } } }
+            [pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'RI-E8sv5-UKS-1yr'; reservedResourceType = 'VirtualMachines'; skuDescription = 'Standard_E8s_v5'; quantity = 4; expiryDateTime = $now.AddDays(38).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 61.2 }) } } }
+            [pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'RI-SQL-MI-GP-1yr'; reservedResourceType = 'SqlDatabases'; skuDescription = 'SQL MI General Purpose 8 vCore'; quantity = 1; expiryDateTime = $now.AddDays(190).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 100 }) } } }
+        )
+        $D.Plans = @([pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'SP-Compute-3yr'; commitment = [pscustomobject]@{ currencyCode = 'GBP'; amount = 4.5; grain = 'Hourly' }; expiryDateTime = $now.AddDays(800).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 88.7 }) } } })
+        $D.CostMonthly = @{}
+        foreach ($sb in $subs) {
+            $base = [double]$D.Cost[$sb.subscriptionId] * 1.35
+            $D.CostMonthly[$sb.subscriptionId] = @(5..0 | ForEach-Object { $mo = (Get-Date -Day 1).Date.AddMonths(-$_); $f = if ($_ -eq 0) { $now.Day / [datetime]::DaysInMonth($now.Year, $now.Month) } else { 1 }; , @([math]::Round($base * (0.86 + (5 - $_) * 0.03 + $rng.NextDouble() * 0.05) * $f, 2), $mo.ToString('yyyy-MM-ddT00:00:00'), 'GBP') })
+        }
+        $D.PolicyAssign = @(@('mcsb', 'Microsoft cloud security benchmark', 'Default'), @('iso27001', 'ISO 27001:2013', 'DoNotEnforce'), @('allowed-locations', 'Allowed locations (UK and EU)', 'Default'), @('require-tags', 'Require owner tag on resource groups', 'Default'), @('deploy-ama', 'Deploy Azure Monitor Agent to Arc servers', 'Default'), @('vm-backup', 'Configure backup on VMs with tag', 'Default') | ForEach-Object { [pscustomobject]@{ id = "/subscriptions/$($subs[0].subscriptionId)/providers/microsoft.authorization/policyassignments/$($_[0])"; displayName = $_[1]; enforcement = $_[2]; scope = "/subscriptions/$($subs[0].subscriptionId)" } })
+        $D.PolicyStates = @($D.PolicyAssign | ForEach-Object { $nc = switch -Regex ($_.displayName) { 'benchmark' { 148 } 'ISO' { 96 } 'locations' { 0 } 'tag' { 23 } 'Monitor' { 9 } default { 7 } }; [pscustomobject]@{ assignment = $_.id; NonCompliant = $nc; Compliant = 220 + $rng.Next(400); Resources = 300 + $rng.Next(200) } })
+        $D.Vaults = @(@('kv-hbl-prod', $true), @('kv-hbl-apps', $true), @('kv-hbl-certs', $true), @('kv-hbl-legacy', $false), @('kv-hbl-dev', $false), @('kv-hbl-arc', $true) | ForEach-Object { [pscustomobject]@{ name = $_[0]; id = "/subscriptions/$($subs[0].subscriptionId)/resourceGroups/rg-security/providers/Microsoft.KeyVault/vaults/$($_[0])"; resourceGroup = 'rg-security'; subscriptionId = $subs[0].subscriptionId; softDelete = $true; purge = $_[1]; rbac = $_[1]; publicAccess = $(if ($_[1]) { 'Disabled' } else { 'Enabled' }) } })
+        $D.Secrets = @{}
+        $secNames = @('sql-admin-password', 'graph-client-secret', 'docusign-api-key', 'wildcard-harbourline-example', 'sftp-key', 'storage-connection', 'intapp-integration', 'smtp-relay', 'workday-sso-cert', 'backup-encryption-key')
+        foreach ($v in $D.Vaults) {
+            $D.Secrets[$v.id.ToLower()] = @(1..(3 + $rng.Next(5)) | ForEach-Object { $nm = Pick $secNames; $days = Pick @(-3, 9, 21, 45, 120, 200, 365, $null, $null); [pscustomobject]@{ name = $nm; properties = [pscustomobject]@{ contentType = $(if ($nm -match 'cert|wildcard') { 'application/x-pkcs12' } else { '' }); attributes = [pscustomobject]@{ enabled = $true; exp = $(if ($null -ne $days) { [DateTimeOffset]::new($now.AddDays($days)).ToUnixTimeSeconds() } else { $null }) } } } } | Group-Object name | ForEach-Object { $_.Group[0] })
+        }
+        $tagTypes = @('microsoft.storage/storageaccounts', 'microsoft.web/sites', 'microsoft.network/publicipaddresses', 'microsoft.compute/virtualmachines', 'microsoft.keyvault/vaults', 'microsoft.sql/servers/databases', 'microsoft.network/networksecuritygroups', 'microsoft.hybridcompute/machines')
+        $D.Untagged = @(1..142 | ForEach-Object { $tt = Pick $tagTypes; $sb = Pick $subs; [pscustomobject]@{ name = ('{0}-{1:D3}' -f ($tt -split '/')[-1].Substring(0, 4), $_); type = $tt; resourceGroup = (Pick @('rg-app', 'rg-legacy', 'rg-dev-sandbox', 'rg-network', 'rg-arc-lon')); subscriptionId = $sb.subscriptionId; id = "/subscriptions/$($sb.subscriptionId)/resourceGroups/rg/providers/$tt/x$_"; tk = $(if (Chance 0.5) { '["owner"]' } elseif (Chance 0.3) { '["costcentre"]' } else { '["environment"]' }) } })
+        $pubVms = @($D.Vms | Select-Object -First 5)
+        $D.Nics = @($pubVms | ForEach-Object { [pscustomobject]@{ nic = "$($_.name)-nic"; vmId = $_.id.ToLower(); pipId = "/subscriptions/x/resourcegroups/rg/providers/microsoft.network/publicipaddresses/$($_.name)-pip"; nsgId = $(if ($_.name -match 'web') { '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-web' } else { '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-mgmt-legacy' }); subscriptionId = $subs[0].subscriptionId } })
+        $D.NsgRules = @(
+            [pscustomobject]@{ nsg = 'nsg-mgmt-legacy'; nsgId = '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-mgmt-legacy'; rule = 'Allow-RDP-Any'; port = '3389'; ports = '[]'; priority = 100; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-network' }
+            [pscustomobject]@{ nsg = 'nsg-mgmt-legacy'; nsgId = '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-mgmt-legacy'; rule = 'Allow-SSH-Temp'; port = '22'; ports = '[]'; priority = 110; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-network' }
+            [pscustomobject]@{ nsg = 'nsg-web'; nsgId = '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-web'; rule = 'Allow-HTTPS'; port = '443'; ports = '[]'; priority = 100; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-network' }
+            [pscustomobject]@{ nsg = 'nsg-devtest'; nsgId = '/subscriptions/x/resourcegroups/rg-dev/providers/microsoft.network/networksecuritygroups/nsg-devtest'; rule = 'Allow-All-Dev'; port = '*'; ports = '[]'; priority = 4000; subscriptionId = $subs[2].subscriptionId; resourceGroup = 'rg-dev' }
+            [pscustomobject]@{ nsg = 'nsg-sql'; nsgId = '/subscriptions/x/resourcegroups/rg-data/providers/microsoft.network/networksecuritygroups/nsg-sql'; rule = 'Allow-SQL-Partner'; port = ''; ports = '["1433","1434"]'; priority = 200; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-data' }
+        )
+        $D.Mdc = @([pscustomobject]@{ subscriptionId = $subs[0].subscriptionId; pct = 71.4 }, [pscustomobject]@{ subscriptionId = $subs[1].subscriptionId; pct = 58.2 }, [pscustomobject]@{ subscriptionId = $subs[2].subscriptionId; pct = 46.9 }, [pscustomobject]@{ subscriptionId = $subs[3].subscriptionId; pct = 80.3 })
+        $D
+    }
+    function Get-DemoArm {
+        param([string]$Path, [string]$Method, $Body)
+        if (-not $AzDemo.Data) {
+            try { $AzDemo.Data = New-AzDemoData }
+            catch { throw "The demo Azure data could not be built: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
+        }
+        $D = $AzDemo.Data
+        if ($Path -match '^/subscriptions\?') { return [pscustomobject]@{ value = @($D.Subs) } }
+        if ($Path -like '/providers/Microsoft.Capacity/reservations*') { return [pscustomobject]@{ value = @($D.Resv) } }
+        if ($Path -like '/providers/Microsoft.BillingBenefits/savingsPlans*') { return [pscustomobject]@{ value = @($D.Plans) } }
+        if ($Path -match '^(/subscriptions/.+/vaults/[^/]+)/secrets\?') { return [pscustomobject]@{ value = @($D.Secrets[$Matches[1].ToLower()]) } }
+        if ($Path -match '^/subscriptions/([^/]+)/providers/Microsoft\.CostManagement' -and "$($Body.dataset.granularity)" -eq 'Monthly') {
+            return [pscustomobject]@{ properties = [pscustomobject]@{ columns = @([pscustomobject]@{ name = 'Cost' }, [pscustomobject]@{ name = 'BillingMonth' }, [pscustomobject]@{ name = 'Currency' }); rows = @($D.CostMonthly[$Matches[1]]) } }
+        }
+        if ($Path -match '^/subscriptions/([^/]+)/providers/Microsoft\.CostManagement') {
+            $c = $D.Cost[$Matches[1]]
+            return [pscustomobject]@{ properties = [pscustomobject]@{ rows = @(, @($c, 'GBP')) } }
+        }
+        if ($Path -like '*Microsoft.ResourceGraph*') {
+            $q = "$($Body.query)"
+            $rows = switch -Regex ($q) {
+                'bag_keys' { $D.Untagged; break }
+                'patchinstallationresults' { $D.PatchRuns; break }
+                'maintenanceconfigurations' { $D.Mcfg; break }
+                'configurationassignments' { $D.Massign; break }
+                'protecteditems' { $D.Backup; break }
+                'policystates' { $D.PolicyStates; break }
+                'policyassignments' { $D.PolicyAssign; break }
+                'keyvault/vaults' { $D.Vaults; break }
+                'networksecuritygroups' { $D.NsgRules; break }
+                'networkinterfaces' { $D.Nics; break }
+                'summarize Count=count\(\) by type' { $D.Types; break }
+                'machines/extensions' { $D.Ext; break }
+                'patchassessmentresults' { $D.Patch; break }
+                'licenseprofiles' { $D.Esu; break }
+                'sqlserverinstances' { $D.Sql; break }
+                "hybridcompute/machines'" { $D.Arc; break }
+                'virtualmachines' { $D.Vms; break }
+                'AdvisorResources' { $D.Advisor; break }
+                'compute/disks' { $D.Disks; break }
+                'publicipaddresses' { $D.Pips; break }
+                'securescores' { $D.Mdc; break }
+                default { @() }
+            }
+            return [pscustomobject]@{ data = @($rows); '$skipToken' = $null }
+        }
+        throw 'HTTP 404 - Not available in the demo tenant'
+    }
+    function Invoke-Arg {
+        param([string]$Query, [string[]]$Subs)
+        $rows = New-Object System.Collections.Generic.List[object]
+        $skip = $null
+        do {
+            $body = @{ subscriptions = $Subs; query = $Query; options = @{ '$top' = 1000; resultFormat = 'objectArray' } }
+            if ($skip) { $body.options['$skipToken'] = $skip }
+            $r = Invoke-Arm '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' 'Post' $body
+            foreach ($x in @($r.data)) { if ($null -ne $x) { $rows.Add($x) } }
+            $skip = $r.'$skipToken'
+        } while ($skip -and $rows.Count -lt 20000)
+        , $rows.ToArray()
+    }
+    function Step {
+        param([string]$Name, [scriptblock]$Block)
+        $sync.Status = "Azure: $Name..."
+        try { $r = & $Block; return $r } catch { $errs[$Name] = "$($_.Exception.Message)"; return }
+    }
+    function Pct { param($a, $b) if ($b) { [math]::Round(100.0 * $a / $b, 1) } else { 0 } }
+    function ConvertTo-WordsLocal { param($Text) $x = "$Text" -creplace '(?<=[a-z])(?=[A-Z])', ' '; if ($x) { $x.Substring(0, 1).ToUpper() + $x.Substring(1) } else { '' } }
+    function Tile { param($Title, $Value, $Sub = '', $State = 'info') [pscustomobject]@{ Title = $Title; Value = "$Value"; Sub = $Sub; State = $State; Target = '' } }
+
+    try {
+        $subsRaw = Step 'Subscriptions' { (Invoke-Arm '/subscriptions?api-version=2022-12-01').value }
+        $subs = @($subsRaw | Where-Object { $_ -and $_.state -eq 'Enabled' })
+        if (-not $subs.Count) { throw 'This account cannot see any enabled Azure subscriptions.' }
+        $subIds = @($subs | ForEach-Object { "$($_.subscriptionId)" })
+        $subName = @{}; foreach ($s in $subs) { $subName["$($s.subscriptionId)"] = $s.displayName }
+
+        $types = @(Step 'Resource types' { Invoke-Arg 'Resources | summarize Count=count() by type | order by Count desc' $subIds })
+        $vms = @(Step 'Virtual machines' { Invoke-Arg "Resources | where type =~ 'microsoft.compute/virtualmachines' | extend power=tostring(properties.extended.instanceView.powerState.displayStatus), size=tostring(properties.hardwareProfile.vmSize), os=tostring(properties.storageProfile.osDisk.osType) | project name, resourceGroup, subscriptionId, location, size, os, power, id" $subIds })
+        $arc = @(Step 'Arc servers' { Invoke-Arg "Resources | where type =~ 'microsoft.hybridcompute/machines' | project name, resourceGroup, subscriptionId, location, status=tostring(properties.status), os=tostring(properties.osName), osSku=tostring(properties.osSku), osType=tolower(tostring(properties.osType)), osVersion=tostring(properties.osVersion), lastChange=tostring(properties.lastStatusChange), agent=tostring(properties.agentVersion), domain=tostring(properties.domainName), cores=toint(properties.detectedProperties.coreCount), memGB=todouble(properties.detectedProperties.totalPhysicalMemoryInGigabytes), cloud=tostring(properties.detectedProperties.cloudprovider), id" $subIds })
+        $advisor = @(Step 'Advisor' { Invoke-Arg "AdvisorResources | where type == 'microsoft.advisor/recommendations' | extend category=tostring(properties.category), impact=tostring(properties.impact), problem=tostring(properties.shortDescription.problem), solution=tostring(properties.shortDescription.solution), resource=tostring(properties.impactedValue), savings=todouble(properties.extendedProperties.annualSavingsAmount), currency=tostring(properties.extendedProperties.savingsCurrency) | project category, impact, problem, solution, resource, subscriptionId, savings, currency" $subIds })
+        $disks = @(Step 'Unattached disks' { Invoke-Arg "Resources | where type =~ 'microsoft.compute/disks' and tostring(properties.diskState) =~ 'Unattached' | project name, resourceGroup, subscriptionId, location, sizeGB=toint(properties.diskSizeGB), sku=tostring(sku.name), id" $subIds })
+        $pips = @(Step 'Unused public IPs' { Invoke-Arg "Resources | where type =~ 'microsoft.network/publicipaddresses' and isnull(properties.ipConfiguration) and isnull(properties.natGateway) | project name, resourceGroup, subscriptionId, location, sku=tostring(sku.name), id" $subIds })
+        $mdc = @(Step 'Defender for Cloud' { Invoke-Arg "SecurityResources | where type == 'microsoft.security/securescores' | extend pct=round(todouble(properties.score.percentage)*100, 1) | project subscriptionId, pct" $subIds })
+
+        $cost = @{}; $costCurrency = ''
+        foreach ($sid in ($subIds | Select-Object -First 25)) {
+            $sync.Status = "Azure: cost for $($subName[$sid])..."
+            try {
+                $body = @{ type = 'ActualCost'; timeframe = 'MonthToDate'; dataset = @{ granularity = 'None'; aggregation = @{ totalCost = @{ name = 'Cost'; function = 'Sum' } } } }
+                $r = Invoke-Arm "/subscriptions/$sid/providers/Microsoft.CostManagement/query?api-version=2023-03-01" 'Post' $body
+                $row = @($r.properties.rows)[0]
+                if ($row) { $cost[$sid] = [math]::Round([double]$row[0], 2); if (-not $costCurrency) { $costCurrency = "$($row[1])" } } else { $cost[$sid] = 0 }
+            }
+            catch { $errs['Cost'] = "$($_.Exception.Message)" }
+        }
+
+        $mdcBySub = @{}; foreach ($x in $mdc) { $mdcBySub["$($x.subscriptionId)"] = $x.pct }
+        $subRows = @($subs | ForEach-Object {
+                $sid = "$($_.subscriptionId)"
+                [pscustomobject]@{
+                    Subscription = $_.displayName; SubscriptionId = $sid; State = $_.state
+                    CostMonthToDate = $(if ($cost.ContainsKey($sid)) { $cost[$sid] } else { $null }); Currency = $costCurrency
+                    DefenderScore = $mdcBySub[$sid]
+                    _Link = "https://portal.azure.com/#@/resource/subscriptions/$sid/overview"
+                }
+            } | Sort-Object CostMonthToDate -Descending)
+        $vmRows = @($vms | ForEach-Object {
+                [pscustomobject]@{ VM = $_.name; Power = ($_.power -replace '^VM ', ''); Size = $_.size; OS = $_.os; Location = $_.location; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" }
+            } | Sort-Object Power, VM)
+        $arcRows = @($arc | ForEach-Object {
+                [pscustomobject]@{ Server = $_.name; Status = $_.status; OS = $_.os; Version = $_.osVersion; Agent = $_.agent; LastChange = $_.lastChange; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" }
+            } | Sort-Object Status, Server)
+        $advRows = @($advisor | ForEach-Object {
+                [pscustomobject]@{ Severity = $_.impact; Category = $_.category; Recommendation = $_.problem; Solution = $_.solution; Resource = $_.resource; Subscription = $subName["$($_.subscriptionId)"]; AnnualSavings = $(if ($_.savings) { [math]::Round([double]$_.savings, 0) } else { $null }); Currency = $_.currency }
+            } | Sort-Object @{ e = { @{ High = 0; Medium = 1; Low = 2 }["$($_.Severity)"] } }, Category)
+        $diskRows = @($disks | ForEach-Object { [pscustomobject]@{ Disk = $_.name; SizeGB = $_.sizeGB; Sku = $_.sku; Location = $_.location; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
+        $pipRows = @($pips | ForEach-Object { [pscustomobject]@{ PublicIp = $_.name; Sku = $_.sku; Location = $_.location; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
+        $typeRows = @($types | Select-Object -First 40 | ForEach-Object { [pscustomobject]@{ ResourceType = $_.type; Count = [int]$_.Count } })
+
+        $running = @($vmRows | Where-Object { $_.Power -eq 'running' }).Count
+        $stoppedBilled = @($vmRows | Where-Object { $_.Power -eq 'stopped' })
+        $arcDisconnected = @($arcRows | Where-Object { $_.Status -ne 'Connected' })
+        $advHigh = @($advRows | Where-Object { $_.Severity -eq 'High' })
+        $advSavings = [math]::Round((($advRows | Where-Object { $_.AnnualSavings } | Measure-Object AnnualSavings -Sum).Sum), 0)
+        $totalCost = [math]::Round((($subRows | Where-Object { $null -ne $_.CostMonthToDate } | Measure-Object CostMonthToDate -Sum).Sum), 0)
+        $mdcAvg = if ($mdc.Count) { [math]::Round((($mdc | Measure-Object pct -Average).Average), 1) } else { $null }
+        $resCount = ($typeRows | Measure-Object Count -Sum).Sum
+
+        $tiles = @(
+            (Tile 'Month-to-date cost' $(if ($cost.Count) { '{0} {1:N0}' -f $costCurrency, $totalCost } else { 'n/a' }) "across $($cost.Count) subscription(s)" $(if ($cost.Count) { 'info' } else { 'na' }))
+            (Tile 'Subscriptions' $subs.Count "$resCount resources" 'info')
+            (Tile 'Virtual machines' $vmRows.Count "$running running, $($stoppedBilled.Count) stopped but still billed" $(if ($stoppedBilled.Count) { 'warn' } else { 'info' }))
+            ((Tile 'Arc servers' $arcRows.Count "$($arcDisconnected.Count) not connected - see the Servers page" $(if ($arcDisconnected.Count) { 'warn' } else { 'good' })) | ForEach-Object { $_.Target = 'Servers'; $_ })
+            (Tile 'Advisor recommendations' $advRows.Count "$($advHigh.Count) high impact" $(if ($advHigh.Count) { 'warn' } else { 'good' }))
+            (Tile 'Advisor savings' $(if ($advSavings) { '{0:N0}/yr' -f $advSavings } else { '-' }) 'estimated by Azure Advisor' $(if ($advSavings) { 'warn' } else { 'good' }))
+            (Tile 'Orphaned resources' ($diskRows.Count + $pipRows.Count) "$($diskRows.Count) disks, $($pipRows.Count) public IPs" $(if ($diskRows.Count + $pipRows.Count) { 'warn' } else { 'good' }))
+            (Tile 'Defender for Cloud' $(if ($null -ne $mdcAvg) { "$mdcAvg%" } else { 'n/a' }) 'average secure score' $(if ($null -eq $mdcAvg) { 'na' } elseif ($mdcAvg -ge 70) { 'good' } elseif ($mdcAvg -ge 50) { 'warn' } else { 'bad' }))
+        )
+        function Sec { param($Key, $Title, $Rows, $Desc = '', $ErrKey = '') [pscustomobject]@{ Key = $Key; Title = $Title; Description = $Desc; Rows = @($Rows | Where-Object { $_ }); Error = $(if ($ErrKey -and $errs.ContainsKey($ErrKey)) { "$ErrKey - $($errs[$ErrKey])" } else { '' }) } }
+        $sections = @(
+            (Sec 'AzSubscriptions' 'Subscriptions' $subRows 'Month-to-date actual cost from Cost Management.' 'Cost')
+            (Sec 'AzAdvisor' 'Advisor recommendations' $advRows '' 'Advisor')
+            (Sec 'AzVms' 'Virtual machines' $vmRows '"Stopped" VMs are still billed for compute - deallocate them instead.' 'Virtual machines')
+            (Sec 'AzDisks' 'Unattached managed disks' $diskRows '' 'Unattached disks')
+            (Sec 'AzPips' 'Unused public IP addresses' $pipRows '' 'Unused public IPs')
+            (Sec 'AzTypes' 'Resources by type' $typeRows '' 'Resource types')
+        )
+
+        # ---- Servers (Azure Arc): extensions, patching, ESU, SQL -----------------------------------
+        $arcExt = @(Step 'Arc extensions' { Invoke-Arg "Resources | where type =~ 'microsoft.hybridcompute/machines/extensions' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/extensions/'))) | project machineId, name, state=tostring(properties.provisioningState), publisher=tostring(properties.publisher), extType=tostring(properties.type), version=tostring(properties.typeHandlerVersion)" $subIds })
+        $arcPatch = @(Step 'Arc patch assessment' { Invoke-Arg "PatchAssessmentResources | where type =~ 'microsoft.hybridcompute/machines/patchassessmentresults' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/patchassessmentresults/'))), c=properties.availablePatchCountByClassification | project machineId, critical=toint(c.critical), security=toint(c.security), other=toint(c.other)+toint(c.updateRollup)+toint(c.featurePack)+toint(c.servicePack)+toint(c.definition)+toint(c.tools)+toint(c.updates), rebootPending=tobool(properties.rebootPending), assessed=tostring(properties.lastModifiedDateTime), assessStatus=tostring(properties.status)" $subIds })
+        $arcEsu = @(Step 'Arc ESU' { Invoke-Arg "Resources | where type =~ 'microsoft.hybridcompute/machines/licenseprofiles' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/licenseprofiles/'))) | project machineId, esu=tostring(properties.esuProfile.licenseAssignmentState), eligibility=tostring(properties.esuProfile.esuEligibility)" $subIds })
+        $arcSql = @(Step 'Arc SQL Server' { Invoke-Arg "Resources | where type =~ 'microsoft.azurearcdata/sqlserverinstances' | project name, hostId=tolower(tostring(properties.containerResourceId)), version=tostring(properties.version), edition=tostring(properties.edition), status=tostring(properties.status), license=tostring(properties.licenseType), subscriptionId, id" $subIds })
+
+        $extByMachine = @{}
+        foreach ($x in $arcExt) { $k = "$($x.machineId)"; if (-not $extByMachine.ContainsKey($k)) { $extByMachine[$k] = New-Object System.Collections.Generic.List[object] }; $extByMachine[$k].Add($x) }
+        $patchByMachine = @{}; foreach ($x in $arcPatch) { $patchByMachine["$($x.machineId)"] = $x }
+        $esuByMachine = @{}; foreach ($x in $arcEsu) { $esuByMachine["$($x.machineId)"] = $x }
+        $sqlByMachine = @{}; foreach ($x in $arcSql) { $sqlByMachine["$($x.hostId)"] = 1 + [int]$sqlByMachine["$($x.hostId)"] }
+
+        $agentVersions = @($arc | ForEach-Object { try { [version]("$($_.agent)" -replace '[^\d\.].*$', '') } catch { $null } } | Where-Object { $_ })
+        $newestAgent = $agentVersions | Sort-Object -Descending | Select-Object -First 1
+        function Get-ServerSupport {
+            param([string]$Os)
+            if ($Os -notmatch 'Windows') { return '' }
+            if ($Os -match '2008') { return 'Out of support' }
+            if ($Os -match '2012') { return 'Out of support (ESU ended Oct 2026)' }
+            if ($Os -match '2016') { return 'Ends 12 Jan 2027' }
+            if ($Os -match '2019') { return 'Ends 9 Jan 2029' }
+            if ($Os -match '2022') { return 'Ends 14 Oct 2031' }
+            if ($Os -match '2025') { return 'Ends Nov 2034' }
+            ''
+        }
+        $serverRows = @($arc | ForEach-Object {
+                $mid = "$($_.id)".ToLower()
+                $exts = @($extByMachine[$mid] | Where-Object { $_ })
+                $pt = $patchByMachine[$mid]
+                $esu = $esuByMachine[$mid]
+                $osName = if ($_.osSku) { "$($_.osSku)" } else { "$($_.os)" }
+                $isWin = ("$($_.osType)" -eq 'windows') -or ($osName -match 'Windows')
+                $agentV = $null; try { $agentV = [version]("$($_.agent)" -replace '[^\d\.].*$', '') } catch { }
+                $outdated = $false
+                if ($agentV -and $newestAgent) { $outdated = ($agentV.Major -lt $newestAgent.Major) -or ($agentV.Major -eq $newestAgent.Major -and $agentV.Minor -le ($newestAgent.Minor - 3)) }
+                [pscustomobject]@{
+                    Server         = $_.name
+                    Status         = $_.status
+                    OS             = $osName
+                    Family         = $(if ($isWin) { 'Windows' } else { 'Linux' })
+                    Support        = (Get-ServerSupport $osName)
+                    ESU            = $(if ($esu -and $esu.esu) { if ($esu.esu -match 'Assigned') { 'Enabled' } else { ConvertTo-WordsLocal $esu.esu } } elseif ($esu -and $esu.eligibility -match '^Eligible') { 'Eligible, not enabled' } else { '' })
+                    Critical       = $(if ($pt) { [int]$pt.critical } else { $null })
+                    Security       = $(if ($pt) { [int]$pt.security } else { $null })
+                    OtherUpdates   = $(if ($pt) { [int]$pt.other } else { $null })
+                    RebootPending  = $(if ($pt) { [bool]$pt.rebootPending } else { $null })
+                    LastAssessed   = $(if ($pt -and $pt.assessed) { ([datetime]$pt.assessed).ToString('yyyy-MM-dd HH:mm') } else { '' })
+                    Monitoring     = [bool](@($exts | Where-Object { $_.extType -match 'AzureMonitor(Windows|Linux)Agent' -and $_.state -eq 'Succeeded' }).Count)
+                    Defender       = [bool](@($exts | Where-Object { $_.extType -match '^MDE\.(Windows|Linux)$' -and $_.state -eq 'Succeeded' }).Count)
+                    FailedExtensions = @($exts | Where-Object { $_.state -eq 'Failed' }).Count
+                    SqlInstances   = [int]$sqlByMachine[$mid]
+                    Agent          = $_.agent
+                    AgentOutdated  = $outdated
+                    Cores          = $_.cores
+                    MemoryGB       = $(if ($_.memGB) { [math]::Round([double]$_.memGB, 0) } else { $null })
+                    Domain         = $_.domain
+                    Cloud          = $_.cloud
+                    Location       = $_.location
+                    ResourceGroup  = $_.resourceGroup
+                    Subscription   = $subName["$($_.subscriptionId)"]
+                    LastChange     = $(if ($_.lastChange) { try { ([datetime]$_.lastChange).ToString('yyyy-MM-dd HH:mm') } catch { "$($_.lastChange)" } } else { '' })
+                    _Link          = "https://portal.azure.com/#@/resource$($_.id)/overview"
+                }
+            } | Sort-Object @{ e = { $_.Status -eq 'Connected' } }, Server)
+        $extFailRows = @($arcExt | Where-Object { $_.state -eq 'Failed' } | ForEach-Object {
+                [pscustomobject]@{ Server = (("$($_.machineId)" -split '/')[-1]); Extension = $_.name; Type = $_.extType; Version = $_.version; State = $_.state }
+            })
+        $sqlRows = @($arcSql | ForEach-Object {
+                [pscustomobject]@{ Instance = $_.name; Host = (("$($_.hostId)" -split '/')[-1]); Version = $_.version; Edition = $_.edition; License = $_.license; Status = $_.status; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)/overview" }
+            })
+
+        $srvConnected = @($serverRows | Where-Object { $_.Status -eq 'Connected' })
+        $srvDisconnected = @($serverRows | Where-Object { $_.Status -ne 'Connected' })
+        $srvCritical = @($serverRows | Where-Object { $_.Critical -gt 0 })
+        $srvSecurity = @($serverRows | Where-Object { $_.Security -gt 0 })
+        $srvReboot = @($serverRows | Where-Object { $_.RebootPending })
+        $srvAssessed = @($serverRows | Where-Object { $null -ne $_.Critical })
+        $srv2012 = @($serverRows | Where-Object { $_.Support -like 'Out of support*' })
+        $srv2016NoEsu = @($serverRows | Where-Object { $_.Support -like 'Ends 12 Jan 2027' -and $_.ESU -ne 'Enabled' })
+        $srv2016 = @($serverRows | Where-Object { $_.Support -like 'Ends 12 Jan 2027' })
+        $srvNoMon = @($srvConnected | Where-Object { -not $_.Monitoring })
+        $srvNoMde = @($srvConnected | Where-Object { -not $_.Defender })
+        $srvOutdated = @($serverRows | Where-Object { $_.AgentOutdated })
+        $srvExtFail = @($serverRows | Where-Object { $_.FailedExtensions -gt 0 })
+
+        $srvTiles = @(
+            (Tile 'Arc servers' $serverRows.Count "$(@($serverRows | Where-Object { $_.Family -eq 'Windows' }).Count) Windows, $(@($serverRows | Where-Object { $_.Family -eq 'Linux' }).Count) Linux" 'info')
+            (Tile 'Connected' $(if ($serverRows.Count) { '{0:N0}%' -f (Pct $srvConnected.Count $serverRows.Count) } else { '-' }) "$($srvDisconnected.Count) disconnected or expired" $(if ($srvDisconnected.Count) { 'warn' } else { 'good' }))
+            (Tile 'Missing critical updates' $srvCritical.Count "servers, $($srvSecurity.Count) missing security updates" $(if ($srvCritical.Count) { 'bad' } elseif ($srvSecurity.Count) { 'warn' } else { 'good' }))
+            (Tile 'Reboot pending' $srvReboot.Count "of $($srvAssessed.Count) assessed servers" $(if ($srvReboot.Count) { 'warn' } else { 'good' }))
+            (Tile 'Out of support' $srv2012.Count 'Windows Server 2012 and older' $(if ($srv2012.Count) { 'bad' } else { 'good' }))
+            (Tile 'Server 2016 ESU' $(if ($srv2016.Count) { "$($srv2016.Count - $srv2016NoEsu.Count)/$($srv2016.Count)" } else { '-' }) 'ESU enabled - support ends 12 Jan 2027' $(if ($srv2016NoEsu.Count) { 'warn' } else { 'good' }))
+            (Tile 'Monitoring agent' $(if ($srvConnected.Count) { '{0:N0}%' -f (Pct ($srvConnected.Count - $srvNoMon.Count) $srvConnected.Count) } else { '-' }) "$($srvNoMon.Count) connected servers without AMA" $(if ($srvNoMon.Count) { 'warn' } else { 'good' }))
+            (Tile 'Defender extension' $(if ($srvConnected.Count) { '{0:N0}%' -f (Pct ($srvConnected.Count - $srvNoMde.Count) $srvConnected.Count) } else { '-' }) "$($srvNoMde.Count) without the MDE extension" $(if ($srvNoMde.Count) { 'warn' } else { 'good' }))
+            (Tile 'Agent out of date' $srvOutdated.Count "newest seen: $newestAgent" $(if ($srvOutdated.Count) { 'warn' } else { 'good' }))
+            (Tile 'SQL Server instances' $sqlRows.Count 'discovered by Azure Arc' 'info')
+        )
+        $statusSegs = @($serverRows | Group-Object Status | Sort-Object Count -Descending | ForEach-Object {
+                [pscustomobject]@{ Label = $(if ($_.Name) { $_.Name } else { 'Unknown' }); Value = $_.Count; Key = $(switch ($_.Name) { 'Connected' { 'Good' } 'Disconnected' { 'Bad' } 'Expired' { 'Warn' } default { 'Na' } }) }
+            })
+        $osBars = @($serverRows | Group-Object OS | Sort-Object Count -Descending | Select-Object -First 7 | ForEach-Object {
+                [pscustomobject]@{ Label = $_.Name; Value = $_.Count; Max = $serverRows.Count; Text = "$($_.Count)"; Key = $(if ((Get-ServerSupport $_.Name) -like 'Out of support*') { 'Bad' } elseif ((Get-ServerSupport $_.Name) -like 'Ends 12 Jan 2027') { 'Warn' } else { 'Chart1' }) }
+            })
+        $patchBars = @(
+            [pscustomobject]@{ Label = 'Critical updates'; Value = (($srvAssessed | Measure-Object Critical -Sum).Sum); Key = 'Bad' }
+            [pscustomobject]@{ Label = 'Security updates'; Value = (($srvAssessed | Measure-Object Security -Sum).Sum); Key = 'Warn' }
+            [pscustomobject]@{ Label = 'Other updates'; Value = (($srvAssessed | Measure-Object OtherUpdates -Sum).Sum); Key = 'Chart1' }
+        )
+        $patchMax = [math]::Max(1, (($patchBars | Measure-Object Value -Maximum).Maximum))
+        foreach ($pb in $patchBars) { $pb | Add-Member -NotePropertyName Max -NotePropertyValue $patchMax; $pb | Add-Member -NotePropertyName Text -NotePropertyValue ('{0:N0}' -f [int]$pb.Value) }
+
+        $srvSections = @(
+            (Sec 'ArcServers' 'Servers' $serverRows 'Every Azure Arc-enabled server, with connection, patching, ESU, monitoring and Defender status.' 'Arc servers')
+            (Sec 'ArcExtFail' 'Failed extensions' $extFailRows '' 'Arc extensions')
+            (Sec 'ArcSql' 'SQL Server instances' $sqlRows '' 'Arc SQL Server')
+        )
+        $srvCharts = [pscustomobject]@{ Status = $statusSegs; Os = $osBars; Patches = $patchBars }
+        $doc = { param($t) 'https://learn.microsoft.com/search/?terms=' + [uri]::EscapeDataString($t) }
+        $f = New-Object System.Collections.Generic.List[object]
+        function AddF { param($Sev, $Text, $Detail, $Why, $How, $DocTerms, $Ps, $Area = 'Azure')
+            $f.Add([pscustomobject]@{ Severity = $Sev; Area = $Area; Finding = $Text; Detail = $Detail; _Order = @{ High = 0; Medium = 1; Low = 2; Info = 3 }[$Sev]; _Why = $Why; _How = $How; _Doc = (& $doc $DocTerms); _Ps = $Ps })
+        }
+        if ($stoppedBilled.Count) { AddF 'Medium' "$($stoppedBilled.Count) Azure VM(s) are stopped but not deallocated" (($stoppedBilled | Select-Object -First 8 | ForEach-Object { $_.VM }) -join ', ') 'A VM stopped from inside the OS keeps its compute allocation and is still billed.' 'Stop the VM from the portal, CLI or PowerShell so it shows as Deallocated, or use auto-shutdown.' 'Azure VM stopped vs deallocated billing' "Get-AzVM -Status | Where-Object PowerState -eq 'VM stopped' | Stop-AzVM -Force" }
+        if ($srvDisconnected.Count) { AddF 'Medium' "$($srvDisconnected.Count) Azure Arc server(s) are not connected" (($srvDisconnected | Select-Object -First 8 | ForEach-Object { "$($_.Server) ($($_.Status))" }) -join ', ') 'Disconnected Arc servers stop receiving policy, updates, Defender and ESU management.' 'Check the Connected Machine agent service (himds) and outbound connectivity, then run azcmagent check on the server.' 'troubleshoot Azure Arc connected machine agent' "azcmagent show`nazcmagent check" 'Servers' }
+        if ($srv2012.Count) { AddF 'High' "$($srv2012.Count) server(s) run Windows Server 2012 or older and are out of support" (($srv2012 | Select-Object -First 8 | ForEach-Object { "$($_.Server) ($($_.OS))" }) -join ', ') 'Windows Server 2012/2012 R2 ESU ended in October 2026. These servers get no security updates at all.' 'Upgrade in place or migrate the workload to a supported version, or isolate the server until it is retired.' 'Windows Server 2012 end of extended security updates' "Get-AzConnectedMachine | Where-Object OSSku -match '2012' | Select-Object Name, OSSku, Status" 'Servers' }
+        if ($srv2016NoEsu.Count) { AddF 'Medium' "$($srv2016NoEsu.Count) Windows Server 2016 server(s) have no ESU licence - support ends 12 Jan 2027" (($srv2016NoEsu | Select-Object -First 8 | ForEach-Object { $_.Server }) -join ', ') 'Windows Server 2016 extended support ends on 12 January 2027. Without Extended Security Updates these servers stop receiving security fixes.' 'Upgrade the servers, or create and link a Windows Server 2016 ESU licence to them through Azure Arc before the deadline.' 'Windows Server 2016 extended security updates Azure Arc' "Get-AzConnectedMachine | Where-Object OSSku -match '2016' | Select-Object Name, Status" 'Servers' }
+        if ($srvCritical.Count) { AddF 'Medium' "$($srvCritical.Count) server(s) are missing critical updates" (($srvCritical | Sort-Object Critical -Descending | Select-Object -First 8 | ForEach-Object { "$($_.Server) ($($_.Critical))" }) -join ', ') 'Missing critical updates are the most common way into servers.' 'Schedule a maintenance configuration in Azure Update Manager, or patch them in your usual tool and re-assess.' 'Azure Update Manager schedule patching Arc servers' "# Azure Resource Graph`nPatchAssessmentResources | where type =~ 'microsoft.hybridcompute/machines/patchassessmentresults' | where toint(properties.availablePatchCountByClassification.critical) > 0" 'Servers' }
+        if ($srvReboot.Count) { AddF 'Low' "$($srvReboot.Count) server(s) have a reboot pending" '' 'Updates are not fully applied until the server restarts.' 'Restart the servers in their next maintenance window.' 'Azure Update Manager reboot pending' "PatchAssessmentResources | where tobool(properties.rebootPending)" 'Servers' }
+        if ($srvNoMon.Count) { AddF 'Low' "$($srvNoMon.Count) connected server(s) have no Azure Monitor Agent" '' 'Without a monitoring agent you get no performance data, event logs or Sentinel/Defender data from the server.' 'Deploy the Azure Monitor Agent with a data collection rule, ideally through Azure Policy.' 'install Azure Monitor Agent Azure Arc servers policy' "Get-AzConnectedMachineExtension -ResourceGroupName <rg> -MachineName <server>" 'Servers' }
+        if ($srvNoMde.Count) { AddF 'Low' "$($srvNoMde.Count) connected server(s) have no Defender for Endpoint extension" 'If Defender is deployed another way (e.g. MECM or a script), you can ignore this.' 'Servers without Defender for Endpoint have no EDR coverage.' 'Enable Defender for Servers on the subscription so the MDE extension deploys automatically.' 'Defender for Servers Azure Arc MDE extension' "Get-AzConnectedMachineExtension -ResourceGroupName <rg> -MachineName <server> | Where-Object Name -like 'MDE*'" 'Servers' }
+        if ($srvOutdated.Count) { AddF 'Low' "$($srvOutdated.Count) server(s) run an out-of-date Azure Arc agent" "Newest version seen: $newestAgent" 'Old agents miss fixes and new features, and very old versions stop being supported.' 'Turn on automatic agent upgrades, or update the Connected Machine agent through your patching tool.' 'Azure Arc connected machine agent automatic upgrade' "azcmagent version" 'Servers' }
+        if ($srvExtFail.Count) { AddF 'Low' "$($srvExtFail.Count) server(s) have failed Arc extensions" '' 'Failed extensions mean that monitoring, Defender or update management is not working on those servers.' 'Open the extension on the server in the portal to see the error, then remove and redeploy it.' 'troubleshoot Azure Arc VM extensions' "Get-AzConnectedMachineExtension -ResourceGroupName <rg> -MachineName <server> | Where-Object ProvisioningState -eq 'Failed'" 'Servers' }
+        if ($advHigh.Count) { AddF 'Medium' "$($advHigh.Count) high-impact Azure Advisor recommendation(s)" (($advHigh | Select-Object -First 5 | ForEach-Object { $_.Recommendation }) -join '; ') 'Advisor flags cost, security, reliability and performance risks across your subscriptions.' 'Review them on the Azure page or in Azure Advisor and action or postpone each one.' 'Azure Advisor recommendations' "Get-AzAdvisorRecommendation | Where-Object Impact -eq 'High' | Select-Object Category, ShortDescription" }
+        if ($diskRows.Count -or $pipRows.Count) { AddF 'Low' "$($diskRows.Count + $pipRows.Count) orphaned Azure resource(s) (unattached disks, unused public IPs)" '' 'Unattached disks and unused public IPs keep costing money after the VM is gone.' 'Snapshot anything you might need, then delete them.' 'find and delete unattached Azure managed disks' "Get-AzDisk | Where-Object DiskState -eq 'Unattached' | Select-Object Name, ResourceGroupName, DiskSizeGB" }
+        foreach ($x in $mdc) { if ($x.pct -lt 50) { AddF 'Medium' "Defender for Cloud secure score is $($x.pct)% on $($subName["$($x.subscriptionId)"])" '' 'A low Defender for Cloud score means many recommended security controls are missing on that subscription.' 'Work through the recommendations in Defender for Cloud, starting with the highest score impact.' 'Defender for Cloud secure score recommendations' "Get-AzSecuritySecureScore" } }
+
+
+        # ---- v1.1 Azure: patch history, maintenance, backup, reservations, cost trend, policy, Key Vault,
+        #      tags, public exposure, Arc SQL lifecycle -------------------------------------------------------
+        $arcById = @{}; foreach ($m in $arc) { $arcById["$($m.id)".ToLower()] = $m }
+        $vmById = @{}; foreach ($m in $vms) { $vmById["$($m.id)".ToLower()] = $m }
+        function NameOf { param($Id) $k = "$Id".ToLower(); if ($arcById.ContainsKey($k)) { $arcById[$k].name } elseif ($vmById.ContainsKey($k)) { $vmById[$k].name } else { ("$Id" -split '/')[-1] } }
+
+        # 1. Patch installation history (Azure Update Manager keeps about 30 days)
+        $patchRuns = @(Step 'Patch history' { Invoke-Arg "PatchInstallationResources | where type =~ 'microsoft.hybridcompute/machines/patchinstallationresults' or type =~ 'microsoft.compute/virtualmachines/patchinstallationresults' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/patchinstallationresults/'))) | project machineId, start=tostring(properties.startDateTime), status=tostring(properties.status), installed=toint(properties.installedPatchCount), failed=toint(properties.failedPatchCount), pending=toint(properties.pendingPatchCount), reboot=tostring(properties.rebootStatus), by=tostring(properties.startedBy)" $subIds })
+        $patchRunRows = @($patchRuns | ForEach-Object { [pscustomobject]@{ Server = (NameOf $_.machineId); Started = $(try { ([datetime]$_.start).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } catch { $_.start }); Status = $_.status; Installed = [int]$_.installed; Failed = [int]$_.failed; Pending = [int]$_.pending; Reboot = $_.reboot; StartedBy = $_.by } } | Sort-Object Started -Descending)
+        $patchSummary = @($patchRunRows | Group-Object Server | ForEach-Object {
+                $g = @($_.Group | Sort-Object Started -Descending)
+                [pscustomobject]@{ Server = $_.Name; Runs = $g.Count; LastRun = $g[0].Started; LastStatus = $g[0].Status; Installed30d = ($g | Measure-Object Installed -Sum).Sum; Failed30d = ($g | Measure-Object Failed -Sum).Sum }
+            } | Sort-Object Failed30d -Descending)
+        $patchFailing = @($patchSummary | Where-Object { $_.LastStatus -match 'Failed' })
+        $seen = @{}; foreach ($p in $patchSummary) { $seen[$p.Server] = 1 }
+        $patchNever = @($arc | Where-Object { $_.status -eq 'Connected' -and -not $seen.ContainsKey($_.name) } | ForEach-Object { [pscustomobject]@{ Server = $_.name; OS = $_.os; Issue = 'No update installation in the last 30 days' } })
+
+        # 2. Maintenance configurations (patch schedules)
+        $mcfgs = @(Step 'Maintenance configurations' { Invoke-Arg "Resources | where type =~ 'microsoft.maintenance/maintenanceconfigurations' | project id=tolower(id), name, scope=tostring(properties.maintenanceScope), recur=tostring(properties.maintenanceWindow.recurEvery), start=tostring(properties.maintenanceWindow.startDateTime), duration=tostring(properties.maintenanceWindow.duration), tz=tostring(properties.maintenanceWindow.timeZone), subscriptionId" $subIds })
+        $massign = @(Step 'Maintenance assignments' { Invoke-Arg "MaintenanceResources | where type =~ 'microsoft.maintenance/configurationassignments' | project machineId=tolower(tostring(properties.resourceId)), cfg=tolower(tostring(properties.maintenanceConfigurationId))" $subIds })
+        $assignedTo = @{}; foreach ($a in $massign) { if ($a.machineId) { $assignedTo[$a.machineId] = $a.cfg } }
+        $mcfgRows = @($mcfgs | ForEach-Object { $id = $_.id; [pscustomobject]@{ Schedule = $_.name; Scope = $_.scope; Recurs = $_.recur; Starts = $_.start; Duration = $_.duration; TimeZone = $_.tz; Machines = @($massign | Where-Object { $_.cfg -eq $id }).Count; Subscription = $subName["$($_.subscriptionId)"] } })
+        $noSchedule = @($arc | Where-Object { $_.status -eq 'Connected' -and -not $assignedTo.ContainsKey("$($_.id)".ToLower()) } | ForEach-Object { [pscustomobject]@{ Server = $_.name; OS = $_.os; ResourceGroup = $_.resourceGroup; Issue = 'No maintenance configuration (patch schedule) assigned'; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
+
+        # 3. Azure Backup coverage
+        $bitems = @(Step 'Backup items' { Invoke-Arg "RecoveryServicesResources | where type =~ 'microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems' | project src=tolower(tostring(properties.sourceResourceId)), item=tostring(properties.friendlyName), status=tostring(properties.lastBackupStatus), last=tostring(properties.lastBackupTime), health=tostring(properties.healthStatus), vault=tostring(split(id, '/')[8]), policy=tostring(properties.policyName), workload=tostring(properties.workloadType)" $subIds })
+        $bySrc = @{}; foreach ($b in $bitems) { if ($b.src) { $bySrc[$b.src] = $b } }
+        $backupRows = @($vms | ForEach-Object {
+                $b = $bySrc["$($_.id)".ToLower()]
+                [pscustomobject]@{ VM = $_.name; Protected = [bool]$b; LastBackup = $(if ($b -and $b.last) { try { ([datetime]$b.last).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } catch { $b.last } } else { '' }); LastStatus = $(if ($b) { $b.status } else { 'Not protected' }); Vault = $(if ($b) { $b.vault } else { '' }); Policy = $(if ($b) { $b.policy } else { '' }); Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" }
+            } | Sort-Object Protected, LastStatus, VM)
+        $otherBackup = @($bitems | Where-Object { -not $vmById.ContainsKey($_.src) } | ForEach-Object { [pscustomobject]@{ Item = $_.item; Workload = $_.workload; LastBackup = $_.last; LastStatus = $_.status; Vault = $_.vault; Policy = $_.policy } })
+        $vmUnprotected = @($backupRows | Where-Object { -not $_.Protected })
+        $backupFailed = @($backupRows | Where-Object { $_.Protected -and $_.LastStatus -notmatch 'Completed|Success' })
+
+        # 4. Reservations and savings plans
+        $resv = @(Step 'Reservations' { (Invoke-Arm '/providers/Microsoft.Capacity/reservations?api-version=2022-11-01').value })
+        $plans = @(Step 'Savings plans' { (Invoke-Arm '/providers/Microsoft.BillingBenefits/savingsPlans?api-version=2022-11-01').value })
+        $commitRows = @(@($resv | Where-Object { $_ } | ForEach-Object { $p = $_.properties; $u = @($p.utilization.aggregates | Where-Object { $_.grain -eq 7 } | Select-Object -First 1); [pscustomobject]@{ Name = $p.displayName; Kind = 'Reservation'; Resource = "$($p.reservedResourceType) $($p.skuDescription)".Trim(); Quantity = $p.quantity; Expires = $(try { ([datetime]$p.expiryDateTime).ToString('yyyy-MM-dd') } catch { '' }); DaysLeft = $(try { [int]([datetime]$p.expiryDateTime - [datetime]::UtcNow).TotalDays } catch { $null }); Utilisation7d = $(if ($u) { [math]::Round([double]$u[0].value, 1) } else { $null }); State = $p.displayProvisioningState } }) +
+            @($plans | Where-Object { $_ } | ForEach-Object { $p = $_.properties; $u = @($p.utilization.aggregates | Where-Object { $_.grain -eq 7 } | Select-Object -First 1); [pscustomobject]@{ Name = $p.displayName; Kind = 'Savings plan'; Resource = "$($p.commitment.currencyCode) $($p.commitment.amount)/$($p.commitment.grain)"; Quantity = 1; Expires = $(try { ([datetime]$p.expiryDateTime).ToString('yyyy-MM-dd') } catch { '' }); DaysLeft = $(try { [int]([datetime]$p.expiryDateTime - [datetime]::UtcNow).TotalDays } catch { $null }); Utilisation7d = $(if ($u) { [math]::Round([double]$u[0].value, 1) } else { $null }); State = $p.displayProvisioningState } }) | Sort-Object DaysLeft)
+        $commitLow = @($commitRows | Where-Object { $null -ne $_.Utilisation7d -and $_.Utilisation7d -lt 80 })
+        $commitExpiring = @($commitRows | Where-Object { $null -ne $_.DaysLeft -and $_.DaysLeft -le 60 -and $_.DaysLeft -ge 0 })
+
+        # 5. Cost trend (6 months) and month-end forecast
+        $trendRows = New-Object System.Collections.Generic.List[object]
+        $today = [datetime]::UtcNow.Date
+        $from = (Get-Date -Year $today.Year -Month $today.Month -Day 1).Date.AddMonths(-5)
+        foreach ($sid in ($subIds | Select-Object -First 25)) {
+            $sync.Status = "Azure: cost history for $($subName[$sid])..."
+            try {
+                $body = @{ type = 'ActualCost'; timeframe = 'Custom'; timePeriod = @{ from = $from.ToString('yyyy-MM-dd'); to = $today.ToString('yyyy-MM-dd') }; dataset = @{ granularity = 'Monthly'; aggregation = @{ totalCost = @{ name = 'Cost'; function = 'Sum' } } } }
+                $r = Invoke-Arm "/subscriptions/$sid/providers/Microsoft.CostManagement/query?api-version=2023-03-01" 'Post' $body
+                $cols = @($r.properties.columns | ForEach-Object { "$($_.name)" })
+                $ci = [array]::IndexOf($cols, 'Cost'); if ($ci -lt 0) { $ci = 0 }
+                $mi = [array]::IndexOf($cols, 'BillingMonth'); if ($mi -lt 0) { $mi = 1 }
+                foreach ($row in @($r.properties.rows)) {
+                    $mon = "$($row[$mi])"; $md = $null
+                    try { $md = [datetime]$mon } catch { try { $md = [datetime]::ParseExact($mon.Substring(0, 8), 'yyyyMMdd', $null) } catch { } }
+                    if ($md) { $trendRows.Add([pscustomobject]@{ Sub = $sid; Month = $md.ToString('yyyy-MM'); Cost = [math]::Round([double]$row[$ci], 2) }) }
+                }
+            }
+            catch { $errs['Cost history'] = "$($_.Exception.Message)" }
+        }
+        $months = @($trendRows | Select-Object -ExpandProperty Month -Unique | Sort-Object)
+        $costTrendRows = @($subIds | Where-Object { $sx = $_; @($trendRows | Where-Object { $_.Sub -eq $sx }).Count -or $cost.ContainsKey($sx) } | ForEach-Object {
+                $sid2 = $_
+                $o = [ordered]@{ Subscription = $subName[$sid2] }
+                foreach ($mo in $months) { $o[$mo] = [math]::Round((($trendRows | Where-Object { $_.Sub -eq $sid2 -and $_.Month -eq $mo } | Measure-Object Cost -Sum).Sum), 0) }
+                $mtd = if ($cost.ContainsKey($sid2)) { $cost[$sid2] } else { 0 }
+                $dim = [datetime]::DaysInMonth($today.Year, $today.Month)
+                $o['ForecastThisMonth'] = [math]::Round($mtd / [math]::Max(1, $today.Day) * $dim, 0)
+                [pscustomobject]$o
+            })
+        $costTrendRows = @($costTrendRows | Where-Object { $_ })
+        $monthTotals = @($months | ForEach-Object { $mo = $_; [pscustomobject]@{ Month = $mo; Cost = [math]::Round((($trendRows | Where-Object { $_.Month -eq $mo } | Measure-Object Cost -Sum).Sum), 0) } })
+        $forecastTotal = ($costTrendRows | Measure-Object ForecastThisMonth -Sum).Sum
+        $lastFull = if ($monthTotals.Count -ge 2) { $monthTotals[-2].Cost } else { $null }
+
+        # 6. Azure Policy compliance
+        $pstates = @(Step 'Policy compliance' { Invoke-Arg "PolicyResources | where type =~ 'microsoft.policyinsights/policystates' | extend s=tostring(properties.complianceState) | summarize NonCompliant=countif(s =~ 'NonCompliant'), Compliant=countif(s =~ 'Compliant'), Resources=dcount(tostring(properties.resourceId)) by assignment=tolower(tostring(properties.policyAssignmentId))" $subIds })
+        $passign = @(Step 'Policy assignments' { Invoke-Arg "PolicyResources | where type =~ 'microsoft.authorization/policyassignments' | project id=tolower(id), displayName=tostring(properties.displayName), enforcement=tostring(properties.enforcementMode), scope=tostring(properties.scope)" $subIds })
+        $pname = @{}; foreach ($a in $passign) { $pname[$a.id] = $a }
+        $policyRows = @($pstates | ForEach-Object {
+                $a = $pname[$_.assignment]
+                [pscustomobject]@{ Assignment = $(if ($a -and $a.displayName) { $a.displayName } else { ("$($_.assignment)" -split '/')[-1] }); NonCompliant = [int]$_.NonCompliant; Compliant = [int]$_.Compliant; CompliancePercent = Pct ([int]$_.Compliant) ([int]$_.Compliant + [int]$_.NonCompliant); Enforcement = $(if ($a) { $a.enforcement } else { '' }); Scope = $(if ($a) { ($a.scope -replace '^/subscriptions/([^/]+).*$', '$1') } else { '' }) }
+            } | Sort-Object NonCompliant -Descending)
+        $policyPct = if ($policyRows.Count) { Pct (($policyRows | Measure-Object Compliant -Sum).Sum) ((($policyRows | Measure-Object Compliant -Sum).Sum) + (($policyRows | Measure-Object NonCompliant -Sum).Sum)) } else { $null }
+
+        # 7. Key Vault: expiring secrets and certificates, vault protection
+        $vaults = @(Step 'Key vaults' { Invoke-Arg "Resources | where type =~ 'microsoft.keyvault/vaults' | project name, id, resourceGroup, subscriptionId, softDelete=tobool(properties.enableSoftDelete), purge=tobool(properties.enablePurgeProtection), rbac=tobool(properties.enableRbacAuthorization), publicAccess=tostring(properties.publicNetworkAccess)" $subIds })
+        $kvItems = New-Object System.Collections.Generic.List[object]
+        foreach ($v in ($vaults | Select-Object -First 40)) {
+            $sync.Status = "Azure: Key Vault $($v.name)..."
+            try {
+                $sec = Invoke-Arm "$($v.id)/secrets?api-version=2023-07-01"
+                foreach ($x in @($sec.value)) {
+                    $exp = $x.properties.attributes.exp
+                    $ed = if ($exp) { [DateTimeOffset]::FromUnixTimeSeconds([int64]$exp).UtcDateTime } else { $null }
+                    $kvItems.Add([pscustomobject]@{ Vault = $v.name; Name = $x.name; Kind = $(if ("$($x.properties.contentType)" -match 'pkcs12|pem') { 'Certificate' } else { 'Secret' }); Enabled = [bool]$x.properties.attributes.enabled; Expires = $(if ($ed) { $ed.ToString('yyyy-MM-dd') } else { 'Never' }); DaysLeft = $(if ($ed) { [int]($ed - [datetime]::UtcNow).TotalDays } else { $null }); Subscription = $subName["$($v.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($v.id)/secrets" })
+                }
+            }
+            catch { $errs['Key Vault secrets'] = "Some vaults could not be listed (needs Key Vault Reader or Reader on the vault): $($_.Exception.Message)" }
+        }
+        $kvRows = @($kvItems | Sort-Object @{ e = { if ($null -eq $_.DaysLeft) { 99999 } else { $_.DaysLeft } } })
+        $kvExpiring = @($kvRows | Where-Object { $_.Enabled -and $null -ne $_.DaysLeft -and $_.DaysLeft -le 30 })
+        $kvVaultRows = @($vaults | ForEach-Object { [pscustomobject]@{ Vault = $_.name; SoftDelete = [bool]$_.softDelete; PurgeProtection = [bool]$_.purge; RbacAuthorisation = [bool]$_.rbac; PublicNetworkAccess = $_.publicAccess; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } } | Sort-Object PurgeProtection, Vault)
+        $kvNoPurge = @($kvVaultRows | Where-Object { -not $_.PurgeProtection })
+
+        # 8. Tag hygiene
+        $reqTags = @("$($cfg.RequiredTags)" -split '[,;]' | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
+        if (-not $reqTags.Count) { $reqTags = @('owner', 'costcentre') }
+        $tagCond = ($reqTags | ForEach-Object { "not(tk contains '`"$_`"')" }) -join ' or '
+        $untagged = @(Step 'Tag hygiene' { Invoke-Arg "Resources | where type !in~ ('microsoft.compute/disks', 'microsoft.network/networkinterfaces', 'microsoft.compute/virtualmachines/extensions', 'microsoft.hybridcompute/machines/extensions', 'microsoft.network/networkwatchers') | extend tk=tolower(tostring(bag_keys(tags))) | where $tagCond | project name, type, resourceGroup, subscriptionId, id, tk" $subIds })
+        $tagRows = @($untagged | Select-Object -First 3000 | ForEach-Object { $tk = "$($_.tk)"; [pscustomobject]@{ Resource = $_.name; Type = $_.type; Missing = (@($reqTags | Where-Object { $tk -notmatch ('"' + [regex]::Escape($_) + '"') }) -join ', '); ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
+        $tagSummary = @($tagRows | Group-Object Subscription | ForEach-Object { [pscustomobject]@{ Subscription = $_.Name; ResourcesMissingTags = $_.Count; TopTypes = (@($_.Group | Group-Object Type | Sort-Object Count -Descending | Select-Object -First 3 | ForEach-Object { "$(("$($_.Name)" -split '/')[-1]) ($($_.Count))" }) -join ', ') } } | Sort-Object ResourcesMissingTags -Descending)
+        $tagPct = if ($resCount) { [math]::Round(100 - (100.0 * $untagged.Count / [math]::Max(1, $resCount)), 1) } else { $null }
+
+        # 9. Public exposure: VMs with public IPs and NSG rules open to the internet
+        $nics = @(Step 'Public IP NICs' { Invoke-Arg "Resources | where type =~ 'microsoft.network/networkinterfaces' | mv-expand ipc=properties.ipConfigurations | where isnotempty(ipc.properties.publicIPAddress.id) | project nic=name, vmId=tolower(tostring(properties.virtualMachine.id)), pipId=tolower(tostring(ipc.properties.publicIPAddress.id)), nsgId=tolower(tostring(properties.networkSecurityGroup.id)), subscriptionId" $subIds })
+        $openRules = @(Step 'Open NSG rules' { Invoke-Arg "Resources | where type =~ 'microsoft.network/networksecuritygroups' | mv-expand r=properties.securityRules | where tostring(r.properties.direction) =~ 'Inbound' and tostring(r.properties.access) =~ 'Allow' and (tostring(r.properties.sourceAddressPrefix) in ('*', 'Internet', '0.0.0.0/0', 'Any')) | project nsg=name, nsgId=tolower(id), rule=tostring(r.name), port=tostring(r.properties.destinationPortRange), ports=tostring(r.properties.destinationPortRanges), priority=toint(r.properties.priority), subscriptionId, resourceGroup" $subIds })
+        $mgmtPorts = @(22, 3389, 5985, 5986, 1433, 3306, 445)
+        function Test-PortRisk { param([string]$Spec)
+            $hits = New-Object System.Collections.Generic.List[string]
+            foreach ($part in ($Spec -replace '[\[\]"]', '' -split ',')) {
+                $p = $part.Trim(); if (-not $p) { continue }
+                if ($p -eq '*') { return 'All ports' }
+                if ($p -match '^(\d+)-(\d+)$') { foreach ($mp in $mgmtPorts) { if ($mp -ge [int]$Matches[1] -and $mp -le [int]$Matches[2]) { $hits.Add("$mp") } } }
+                elseif ($p -match '^\d+$' -and $mgmtPorts -contains [int]$p) { $hits.Add($p) }
+            }
+            ($hits | Select-Object -Unique) -join ', '
+        }
+        $exposureRows = @($openRules | ForEach-Object {
+                $risk = Test-PortRisk "$($_.port),$($_.ports)"
+                if ($risk) {
+                    $nsgId = $_.nsgId
+                    $vmsOn = @($nics | Where-Object { $_.nsgId -eq $nsgId -and $_.vmId } | ForEach-Object { NameOf $_.vmId })
+                    [pscustomobject]@{ NSG = $_.nsg; Rule = $_.rule; Priority = $_.priority; Ports = (@($_.port, ($_.ports -replace '[\[\]"]', '')) | Where-Object { $_ }) -join ','; ExposedManagement = $risk; VMsWithPublicIP = ($vmsOn -join ', '); ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"] }
+                }
+            } | Sort-Object @{ e = { -not $_.VMsWithPublicIP } }, NSG)
+        $pipVmRows = @($nics | Where-Object { $_.vmId } | ForEach-Object { [pscustomobject]@{ VM = (NameOf $_.vmId); NIC = $_.nic; PublicIp = ("$($_.pipId)" -split '/')[-1]; NSG = $(if ($_.nsgId) { ("$($_.nsgId)" -split '/')[-1] } else { '(none on NIC)' }); Subscription = $subName["$($_.subscriptionId)"] } })
+        $exposedVms = @($exposureRows | Where-Object { $_.VMsWithPublicIP })
+
+        # 10. Arc SQL Server lifecycle and licensing
+        $SqlEnd = [ordered]@{ '2008' = '2019-07-09'; '2012' = '2022-07-12'; '2014' = '2024-07-09'; '2016' = '2026-07-14'; '2017' = '2027-10-12'; '2019' = '2030-01-08'; '2022' = '2033-01-11'; '2025' = '2036-01-06' }
+        foreach ($r in $sqlRows) {
+            $yr = if ("$($r.Version)" -match '(20\d\d)') { $Matches[1] } else { '' }
+            $end = if ($yr -and $SqlEnd.Contains($yr)) { [datetime]$SqlEnd[$yr] } else { $null }
+            $sup = if (-not $end) { 'Unknown' } elseif ($end -lt [datetime]::UtcNow) { "Out of support since $($end.ToString('d MMM yyyy'))" } else { "Supported until $($end.ToString('d MMM yyyy'))" }
+            $lic = switch -Regex ("$($r.License)") { '^PAYG$' { 'Pay-as-you-go via Azure' } '^Paid$' { 'Software Assurance / subscription' } 'LicenseOnly' { 'Licence only (no SA)' } default { "$($r.License)" } }
+            $r | Add-Member -NotePropertyName Support -NotePropertyValue $sup -Force
+            $r | Add-Member -NotePropertyName LicenceType -NotePropertyValue $lic -Force
+        }
+        $sqlOld = @($sqlRows | Where-Object { $_.Support -like 'Out of support*' })
+
+        # ---- tiles, sections, findings -------------------------------------------------------------------
+        $tiles = @($tiles) + @(
+            (Tile 'Forecast this month' $(if ($costTrendRows.Count) { '{0} {1:N0}' -f $costCurrency, $forecastTotal } else { 'n/a' }) $(if ($lastFull) { 'last month {0:N0}' -f $lastFull } else { 'straight-line from month to date' }) $(if (-not $costTrendRows.Count) { 'na' } elseif ($lastFull -and $forecastTotal -gt $lastFull * 1.15) { 'warn' } else { 'info' }))
+            (Tile 'Backup coverage' $(if ($vms.Count) { "$(Pct ($vms.Count - $vmUnprotected.Count) $vms.Count)%" } else { 'n/a' }) "$($vmUnprotected.Count) VM(s) unprotected, $($backupFailed.Count) failing" $(if (-not $vms.Count) { 'na' } elseif ($vmUnprotected.Count -or $backupFailed.Count) { 'warn' } else { 'good' }))
+            (Tile 'Reservations and plans' $commitRows.Count "$($commitLow.Count) under 80% used, $($commitExpiring.Count) expiring" $(if ($commitLow.Count -or $commitExpiring.Count) { 'warn' } else { 'info' }))
+            (Tile 'Policy compliance' $(if ($null -ne $policyPct) { "$policyPct%" } else { 'n/a' }) "$($policyRows.Count) assignment(s)" $(if ($null -eq $policyPct) { 'na' } elseif ($policyPct -ge 90) { 'good' } elseif ($policyPct -ge 70) { 'warn' } else { 'bad' }))
+            (Tile 'Key Vault expiring' $kvExpiring.Count "secrets/certificates within 30 days, $($kvNoPurge.Count) vault(s) without purge protection" $(if ($kvExpiring.Count) { 'bad' } elseif ($kvNoPurge.Count) { 'warn' } else { 'good' }))
+            (Tile 'Tag coverage' $(if ($null -ne $tagPct) { "$tagPct%" } else { 'n/a' }) "required: $($reqTags -join ', ')" $(if ($null -eq $tagPct) { 'na' } elseif ($tagPct -ge 90) { 'good' } elseif ($tagPct -ge 60) { 'warn' } else { 'bad' }))
+            (Tile 'Internet-exposed management' $exposureRows.Count "$($exposedVms.Count) rule(s) on VMs with public IPs" $(if ($exposedVms.Count) { 'bad' } elseif ($exposureRows.Count) { 'warn' } else { 'good' }))
+        )
+        $sections = @($sections) + @(
+            (Sec 'AzCostTrend' 'Cost by month and forecast' $costTrendRows 'Actual cost per month (Cost Management). Forecast is a straight line from month-to-date spend.' 'Cost history')
+            (Sec 'AzCostMonths' 'Total cost by month' $monthTotals '' 'Cost history')
+            (Sec 'AzExposure' 'NSG rules open to the internet on management ports' $exposureRows 'Inbound Allow rules from Any/Internet on SSH, RDP, WinRM, SMB or database ports. Use Azure Bastion or just-in-time access instead.' 'Open NSG rules')
+            (Sec 'AzPublicVms' 'VMs with public IP addresses' $pipVmRows '' 'Public IP NICs')
+            (Sec 'AzBackup' 'Azure Backup coverage (VMs)' $backupRows '' 'Backup items')
+            (Sec 'AzBackupOther' 'Other protected items' $otherBackup 'SQL in VM, file shares and other workloads in Recovery Services vaults.' 'Backup items')
+            (Sec 'AzCommitments' 'Reservations and savings plans' $commitRows 'Utilisation is the 7-day average. Below 80% means you are paying for capacity you do not use.' 'Reservations')
+            (Sec 'AzPolicy' 'Azure Policy compliance by assignment' $policyRows '' 'Policy compliance')
+            (Sec 'AzKeyVaultItems' 'Key Vault secrets and certificates by expiry' $kvRows 'Metadata only - AEV never reads secret values.' 'Key Vault secrets')
+            (Sec 'AzKeyVaults' 'Key vaults' $kvVaultRows '' 'Key vaults')
+            (Sec 'AzTagSummary' 'Missing required tags by subscription' $tagSummary "Required tags: $($reqTags -join ', ') (change in Settings)." 'Tag hygiene')
+            (Sec 'AzUntagged' 'Resources missing required tags' $tagRows '' 'Tag hygiene')
+        )
+        $srvTiles = @($srvTiles) + @(
+            (Tile 'Patch runs (30d)' $patchRunRows.Count "$($patchFailing.Count) server(s) with a failed last run" $(if ($patchFailing.Count) { 'warn' } else { 'info' }))
+            (Tile 'No patch schedule' $noSchedule.Count 'connected servers without a maintenance configuration' $(if ($noSchedule.Count) { 'warn' } else { 'good' }))
+            (Tile 'SQL out of support' $sqlOld.Count "of $($sqlRows.Count) SQL Server instance(s)" $(if ($sqlOld.Count) { 'bad' } else { 'good' }))
+        )
+        $srvSections = @($srvSections) + @(
+            (Sec 'ArcPatchSummary' 'Patch history by server (30 days)' $patchSummary 'From Azure Update Manager installation results.' 'Patch history')
+            (Sec 'ArcPatchRuns' 'Patch installation runs' $patchRunRows '' 'Patch history')
+            (Sec 'ArcPatchNever' 'Connected servers with no update installs in 30 days' $patchNever '' 'Patch history')
+            (Sec 'ArcSchedules' 'Maintenance configurations (patch schedules)' $mcfgRows '' 'Maintenance configurations')
+            (Sec 'ArcNoSchedule' 'Servers without a patch schedule' $noSchedule '' 'Maintenance assignments')
+        )
+        if ($exposedVms.Count) { AddF 'High' "$($exposedVms.Count) NSG rule(s) expose management ports to the internet on VMs with public IPs" (($exposedVms | Select-Object -First 6 | ForEach-Object { "$($_.NSG)/$($_.Rule) ($($_.ExposedManagement))" }) -join '; ') 'RDP and SSH open to the internet are scanned constantly and are one of the most common ways into a network.' 'Remove the rules and use Azure Bastion, just-in-time VM access or a VPN.' 'Azure Bastion just-in-time VM access' 'Get-AzNetworkSecurityGroup | Get-AzNetworkSecurityRuleConfig | Where-Object { $_.Direction -eq "Inbound" -and $_.SourceAddressPrefix -in "*","Internet" }' }
+        if ($vmUnprotected.Count) { AddF 'Medium' "$($vmUnprotected.Count) Azure VM(s) have no Azure Backup" (($vmUnprotected | Select-Object -First 8 | ForEach-Object { $_.VM }) -join ', ') 'Without backup, ransomware, accidental deletion or a bad update can mean permanent data loss.' 'Enable Azure Backup with a policy that matches your retention needs, or confirm another backup product covers them.' 'Azure Backup enable VM backup' '' }
+        if ($backupFailed.Count) { AddF 'Medium' "$($backupFailed.Count) VM backup(s) did not complete last time" (($backupFailed | Select-Object -First 8 | ForEach-Object { "$($_.VM) ($($_.LastStatus))" }) -join ', ') 'A backup that fails silently is the same as no backup when you need it.' 'Open the backup item in the Recovery Services vault and check the job error.' 'Azure Backup troubleshoot VM backup failures' '' }
+        if ($kvExpiring.Count) { AddF 'High' "$($kvExpiring.Count) Key Vault secret(s) or certificate(s) expire within 30 days" (($kvExpiring | Select-Object -First 8 | ForEach-Object { "$($_.Vault)/$($_.Name) ($($_.DaysLeft)d)" }) -join ', ') 'Expired secrets and certificates cause outages for the apps that depend on them.' 'Rotate them now and set up Key Vault expiry notifications via Event Grid.' 'Key Vault secret expiry notification Event Grid' '' }
+        if ($kvNoPurge.Count) { AddF 'Low' "$($kvNoPurge.Count) key vault(s) have purge protection off" '' 'Without purge protection a deleted vault or secret can be permanently destroyed straight away, by mistake or by an attacker.' 'Turn on purge protection (it cannot be turned off again).' 'Key Vault purge protection' '' }
+        if ($commitLow.Count) { AddF 'Medium' "$($commitLow.Count) reservation(s) or savings plan(s) are under 80% used" (($commitLow | ForEach-Object { "$($_.Name) ($($_.Utilisation7d)%)" }) -join ', ') 'Unused reserved capacity is money spent for nothing.' 'Exchange the reservation for a better-fitting size, or change its scope to shared.' 'Azure reservation exchange' '' }
+        if ($commitExpiring.Count) { AddF 'Low' "$($commitExpiring.Count) reservation(s) or savings plan(s) expire within 60 days" (($commitExpiring | ForEach-Object { "$($_.Name) ($($_.Expires))" }) -join ', ') 'When a reservation lapses the resources fall back to pay-as-you-go pricing.' 'Renew or turn on auto-renew if you still need the capacity.' 'Azure reservation renew' '' }
+        if ($null -ne $policyPct -and $policyPct -lt 80) { AddF 'Medium' "Azure Policy compliance is $policyPct%" (($policyRows | Select-Object -First 4 | ForEach-Object { "$($_.Assignment) ($($_.NonCompliant))" }) -join '; ') 'Non-compliant resources break the guardrails you set for security and cost.' 'Start with the assignments that have the most non-compliant resources, and use remediation tasks where available.' 'Azure Policy remediation' '' }
+        if ($null -ne $tagPct -and $tagPct -lt 70) { AddF 'Low' "$($untagged.Count) Azure resource(s) are missing required tags" "Required: $($reqTags -join ', ')" 'Without owner and cost-centre tags nobody can say who a resource belongs to or who pays for it.' 'Add an Azure Policy that requires or inherits the tags, then backfill.' 'Azure Policy require tag inherit tag' '' }
+        if ($lastFull -and $forecastTotal -gt $lastFull * 1.15) { AddF 'Low' "Azure spend is forecast to be $([math]::Round(100.0 * ($forecastTotal - $lastFull) / $lastFull))% higher than last month" ('Forecast {0:N0} vs {1:N0}' -f $forecastTotal, $lastFull) 'A sudden rise usually means something new was deployed, scaled up or left running.' 'Use Cost analysis grouped by resource to find what changed, and set a budget alert.' 'Azure Cost Management budgets' '' }
+        if ($sqlOld.Count) { AddF 'High' "$($sqlOld.Count) SQL Server instance(s) are out of support" (($sqlOld | Select-Object -First 8 | ForEach-Object { "$($_.Instance) ($($_.Version))" }) -join ', ') 'Out-of-support SQL Server gets no security updates.' 'Upgrade, or enrol in Extended Security Updates through Azure Arc.' 'SQL Server extended security updates Azure Arc' '' 'Servers' }
+        if ($noSchedule.Count -ge 3) { AddF 'Low' "$($noSchedule.Count) connected server(s) have no patch schedule" '' 'Without a maintenance configuration, servers are only patched if someone remembers to.' 'Create a maintenance configuration in Azure Update Manager and assign the servers, or use dynamic scopes.' 'Azure Update Manager schedule patching maintenance configuration' '' 'Servers' }
+        $sync.Charts = [pscustomobject]@{ CostMonths = $monthTotals }
+
+        $sync.Result = [pscustomobject]@{
+            Pages    = @(
+                [pscustomobject]@{ Name = 'Azure'; Subtitle = "Subscriptions, resources, cost and recommendations - $($subs.Count) subscription(s)"; Tiles = $tiles; Sections = $sections }
+                [pscustomobject]@{ Name = 'Servers'; Subtitle = "Azure Arc-enabled servers - $($serverRows.Count) server(s) across $($subs.Count) subscription(s)"; Tiles = $srvTiles; Sections = $srvSections; Charts = $srvCharts }
+            )
+            Findings = $f.ToArray()
+            Errors   = $errs
+        }
+    }
+    catch { $sync.Fatal = "$($_.Exception.Message)" }
+    finally { $sync.Done = $true }
+}
+
+# Azure and Arc results merged into a model (used by the classic UI, the 2.0 UI and headless demo reports)
+function Merge-AevAzure {
+    param($Model, $Result)
+    $m = $Model
+    if (-not $m) { return }
+    $pages = @($m.Pages | Where-Object { $_.Name -notin 'Azure', 'Servers' })
+    $azPages = if ($Result) { @($Result.Pages) } else {
+        @(
+            [pscustomobject]@{ Name = 'Azure'; Subtitle = 'Subscriptions, resources, cost and recommendations'; Tiles = @(); Sections = @(); NeedsConnect = $true }
+            [pscustomobject]@{ Name = 'Servers'; Subtitle = 'Azure Arc-enabled servers: connection, patching, ESU, monitoring and Defender'; Tiles = @(); Sections = @(); NeedsConnect = $true }
+        )
+    }
+    $names = @($pages | ForEach-Object { $_.Name })
+    $idx = [array]::IndexOf($names, 'Changes')
+    if ($idx -le 0) { $m.Pages = @($pages) + $azPages }
+    else { $m.Pages = @($pages | Select-Object -First $idx) + $azPages + @($pages | Select-Object -Skip $idx) }
+    $ov = $m.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
+    $hc = $ov.Sections | Where-Object { $_.Key -eq 'HealthChecks' } | Select-Object -First 1
+    if ($hc) {
+        $rows = @($hc.Rows | Where-Object { $_.Area -notin 'Azure', 'Servers' -and $_.Finding -ne 'No issues found by the automated checks' })
+        if ($Result) { $rows += @($Result.Findings) }
+        if (-not $rows.Count) { $rows = @($hc.Rows | Where-Object { $_.Area -notin 'Azure', 'Servers' }) }
+        $hc.Rows = @($rows | Sort-Object _Order, Area)
+        $hi = @($hc.Rows | Where-Object { $_.Severity -eq 'High' }).Count
+        $md = @($hc.Rows | Where-Object { $_.Severity -eq 'Medium' }).Count
+        $lo = @($hc.Rows | Where-Object { $_.Severity -eq 'Low' }).Count
+        $m.Health = [pscustomobject]@{ Score = (Get-AevHealthScore $hi $md $lo); High = $hi; Medium = $md; Low = $lo }
+        # keep the latest snapshot in step with what is on screen, so trends and deltas agree with the score
+        $hist = @($m.History)
+        if ($hist.Count) {
+            $setM = { param($o, $k, $v) if ($o -is [System.Collections.IDictionary]) { $o[$k] = $v } elseif ($o.PSObject.Properties[$k]) { $o.$k = $v } else { $o | Add-Member -NotePropertyName $k -NotePropertyValue $v -Force } }
+            $getM = { param($o, $k) if ($o -is [System.Collections.IDictionary]) { $o[$k] } else { $o.$k } }
+            $last = $hist[-1].Metrics; $old = & $getM $last 'HealthScore'
+            $new = Get-AevHealthScore $hi $md $lo
+            & $setM $last 'HealthScore' $new; & $setM $last 'HighFindings' $hi; & $setM $last 'MediumFindings' $md; & $setM $last 'PriorityFindings' ($hi + $md)
+            # the change list compares against the previous snapshot, so its score lines follow too
+            if ($hist.Count -gt 1) {
+                $pm = $hist[-2].Metrics; $ch = ($m.Pages | Where-Object { $_.Name -eq 'Changes' } | Select-Object -First 1).Sections | Where-Object { $_.Key -eq 'Changes' } | Select-Object -First 1
+                if ($ch) {
+                    foreach ($pair in @(@('HealthScore', 'Health score', $true, $new), @('HighFindings', 'High-priority findings', $false, $hi), @('MediumFindings', 'Medium-priority findings', $false, $md))) {
+                        $was = & $getM $pm $pair[0]
+                        if ($m.IsDemo -and $pair[0] -eq 'HealthScore' -and $null -ne $old -and $null -ne $was) { $was = [math]::Max(0, [math]::Min(100, [math]::Round([double]$was + [double]$new - [double]$old))) }
+                        $rows = @($ch.Rows | Where-Object { $_.Change -ne $pair[1] })
+                        if ($null -ne $was -and [double]$was -ne [double]$pair[3]) {
+                            $d = [math]::Round([double]$pair[3] - [double]$was, 1)
+                            $rows += [pscustomobject]@{ Area = 'Overview'; Change = $pair[1]; Detail = ''; From = "$was"; To = "$($pair[3])"; Delta = $(if ($d -gt 0) { "+$d" } else { "$d" }); Impact = $(if (($d -gt 0) -eq $pair[2]) { 'Better' } else { 'Worse' }); _Order = 0 }
+                        }
+                        $ch.Rows = @($rows)
+                    }
+                }
+            }
+            if ($m.IsDemo -and $null -ne $old) { $shift = [double]$new - [double]$old; foreach ($h in ($hist | Select-Object -SkipLast 1)) { $v = & $getM $h.Metrics 'HealthScore'; if ($null -ne $v) { & $setM $h.Metrics 'HealthScore' ([math]::Max(0, [math]::Min(100, [math]::Round([double]$v + $shift)))) } } }
+        }
+        # frameworks: the Azure-only Cyber Essentials check and the Zero Trust infrastructure pillar
+        $bm = $m.Pages | Where-Object { $_.Name -eq 'Benchmarks' } | Select-Object -First 1
+        if ($bm -and $Result) {
+            $az = @($Result.Findings)
+            $ce = $bm.Sections | Where-Object { $_.Key -eq 'CyberEssentials' } | Select-Object -First 1
+            foreach ($r in @($ce.Rows | Where-Object { $_.Requirement -eq 'Management ports are not open to the internet' })) {
+                $hit = @($az | Where-Object { "$($_.Finding) $($_.Detail)" -match 'management port|RDP|SSH|NSG' })
+                $r.Result = $(if (@($hit | Where-Object { $_.Severity -in 'High', 'Medium' }).Count) { 'Fail' } elseif ($hit.Count) { 'Review' } else { 'Pass' })
+                $r.Evidence = $(if ($hit.Count) { (($hit | Select-Object -First 2 | ForEach-Object { $_.Finding }) -join '; ') } else { 'No NSG rules expose management ports' })
+            }
+            $zt = $bm.Sections | Where-Object { $_.Key -eq 'ZeroTrust' } | Select-Object -First 1
+            foreach ($r in @($zt.Rows | Where-Object { $_.Pillar -eq 'Infrastructure' })) {
+                $r.High = @($az | Where-Object { $_.Severity -eq 'High' }).Count; $r.Medium = @($az | Where-Object { $_.Severity -eq 'Medium' }).Count; $r.Low = @($az | Where-Object { $_.Severity -eq 'Low' }).Count
+                $r.Score = [math]::Max(0, 100 - 12 * $r.High - 5 * $r.Medium - 2 * $r.Low)
+            }
+            $sum = $bm.Sections | Where-Object { $_.Key -eq 'Frameworks' } | Select-Object -First 1
+            foreach ($r in @($sum.Rows)) {
+                if ($r.Framework -eq 'Cyber Essentials' -and $ce) { $rs = @($ce.Rows); $r.Pass = @($rs | Where-Object { $_.Result -eq 'Pass' }).Count; $r.Fail = @($rs | Where-Object { $_.Result -eq 'Fail' }).Count; $r.Review = @($rs | Where-Object { $_.Result -eq 'Review' }).Count; $a = $r.Pass + $r.Fail + $r.Review; $r.Score = $(if ($a) { [int][math]::Round(100.0 * $r.Pass / $a) } else { $null }) }
+                if ($r.Framework -eq 'Microsoft Zero Trust' -and $zt) { $rs = @($zt.Rows | Where-Object { $_.Pillar -ne 'Summary' }); $r.Pass = @($rs | Where-Object { $_.Score -ge 80 }).Count; $r.Fail = @($rs | Where-Object { $_.Score -lt 60 }).Count; $r.Review = @($rs | Where-Object { $_.Score -ge 60 -and $_.Score -lt 80 }).Count; $r.Score = [int][math]::Round((@($rs | Measure-Object Score -Average).Average)) }
+            }
+        }
+        $t = @($ov.Tiles | Where-Object { $_.Title -eq 'Health checks' }) | Select-Object -First 1
+        if ($t) { $t.Value = "$($hi + $md)"; $t.Sub = "$hi high, $md medium priority"; $t.State = $(if ($hi) { 'bad' } elseif ($md) { 'warn' } else { 'good' }) }
+    }
+}
+
+# What the 2.0 interface receives: the stable export plus the session, settings and tracker it needs.
+function Get-AevUiPayload {
+    param($Model, [switch]$Demo)
+    $data = ConvertTo-AevExportObject $Model
+    $data['demo'] = [bool]$Demo
+    $ctx = $null; if (-not $Demo) { try { $ctx = Get-MgContext } catch { } }
+    $data['session'] = [ordered]@{
+        account = $(if ($ctx) { "$($ctx.Account)" } else { "$($Model.Account)" }); authType = $(if ($ctx) { "$($ctx.AuthType)" } else { 'Demo' })
+        scopes = @($(if ($ctx) { @($ctx.Scopes) } else { @($Scopes) })); required = @($Scopes); clientId = "$(Get-AevSetting 'ClientId')"; tenantId = "$(Get-AevSetting 'TenantId')"
+        store = [bool]$script:IsStore; azure = [bool](@($Model.Pages | Where-Object { $_.Name -eq 'Azure' -and -not $_.NeedsConnect }).Count)
+    }
+    $data['settings'] = [ordered]@{
+        inactiveDays = [int]$script:Settings.InactiveDays; staleDeviceDays = [int]$script:Settings.StaleDeviceDays; credentialExpiryDays = [int]$script:Settings.CredentialExpiryDays
+        currency = "$($script:Settings.Currency)"; breakGlass = "$($script:Settings.BreakGlass)"; requiredTags = "$($script:Settings.RequiredTags)"
+        brandCompany = "$($script:Settings.Brand.Company)"; brandColour = "$($script:Settings.Brand.Colour)"; ticketUrl = "$($script:Settings.TicketUrl)"
+        notify = $script:Settings.Notify; webhooks = [ordered]@{ teams = [bool]"$($script:Settings.Webhooks.Teams)"; slack = [bool]"$($script:Settings.Webhooks.Slack)"; generic = [bool]"$($script:Settings.Webhooks.Generic)" }
+    }
+    $data['tracker'] = [ordered]@{ actions = $script:Settings.Actions; risk = $script:Settings.Risk }
+    $data
 }
 
 if ($Report) {
@@ -8310,664 +9134,6 @@ $script:AzureResult = $null
 $script:AzureBusy = $false
 $script:AzureSync = $null
 
-$AzureCollectorScript = {
-    param($sync, $cfg)
-    $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue'
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
-    $arm = 'https://management.azure.com'
-    $errs = @{}
-    function Invoke-Arm {
-        param([string]$Path, [string]$Method = 'Get', $Body = $null)
-        if ($cfg.Demo) { Start-Sleep -Milliseconds 40; return (Get-DemoArm $Path $Method $Body) }
-        $uri = if ($Path -like 'https://*') { $Path } else { "$arm$Path" }
-        $h = @{ Authorization = "Bearer $($cfg.Token)" }
-        for ($attempt = 1; $attempt -le 4; $attempt++) {
-            try {
-                $p = @{ Method = $Method; Uri = $uri; Headers = $h; TimeoutSec = 120; UserAgent = "AEV/$($cfg.Version)" }
-                if ($null -ne $Body) { $p['Body'] = ($Body | ConvertTo-Json -Depth 10 -Compress); $p['ContentType'] = 'application/json' }
-                return Invoke-RestMethod @p
-            }
-            catch {
-                $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
-                if (($code -eq 429 -or $code -ge 500) -and $attempt -lt 4) { Start-Sleep -Seconds (5 * $attempt); continue }
-                $msg = $_.ErrorDetails.Message
-                try { $j = $msg | ConvertFrom-Json; if ($j.error.message) { $msg = $j.error.message } } catch { }
-                if (-not $msg) { $msg = $_.Exception.Message }
-                throw "HTTP $code - $msg"
-            }
-        }
-    }
-
-    # Demo Azure estate (fictional). Shaped like ARM / Resource Graph responses.
-    $AzDemo = @{ Data = $null }
-    function New-AzDemoData {
-        $rng = [System.Random]::new(4242)
-        $now = [datetime]::UtcNow
-        function Pick { param($Arr) $Arr[$rng.Next($Arr.Count)] }
-        function Chance { param([double]$P) $rng.NextDouble() -lt $P }
-        $subs = @(
-            [pscustomobject]@{ subscriptionId = '11111111-1111-4111-8111-111111111111'; displayName = 'HBL-Prod-UKSouth'; state = 'Enabled' }
-            [pscustomobject]@{ subscriptionId = '22222222-2222-4222-8222-222222222222'; displayName = 'HBL-Hybrid-Arc'; state = 'Enabled' }
-            [pscustomobject]@{ subscriptionId = '33333333-3333-4333-8333-333333333333'; displayName = 'HBL-DevTest'; state = 'Enabled' }
-            [pscustomobject]@{ subscriptionId = '44444444-4444-4444-8444-444444444444'; displayName = 'HBL-Connectivity'; state = 'Enabled' }
-        )
-        $D = @{ Subs = $subs }
-        $D.Cost = @{ '11111111-1111-4111-8111-111111111111' = 18420.55; '22222222-2222-4222-8222-222222222222' = 2310.10; '33333333-3333-4333-8333-333333333333' = 3954.80; '44444444-4444-4444-8444-444444444444' = 6120.35 }
-        $D.Types = @(@('microsoft.compute/disks', 96), @('microsoft.network/networkinterfaces', 61), @('microsoft.hybridcompute/machines', 64), @('microsoft.compute/virtualmachines', 38), @('microsoft.storage/storageaccounts', 27), @('microsoft.network/networksecuritygroups', 24), @('microsoft.keyvault/vaults', 9), @('microsoft.network/publicipaddresses', 11), @('microsoft.web/sites', 14), @('microsoft.sql/servers/databases', 12), @('microsoft.recoveryservices/vaults', 4), @('microsoft.network/virtualnetworks', 6) | ForEach-Object { [pscustomobject]@{ type = $_[0]; Count = $_[1] } })
-        $loc = @('uksouth', 'uksouth', 'ukwest', 'westeurope')
-        $D.Vms = @(1..38 | ForEach-Object {
-                $sid = (Pick @($subs[0], $subs[0], $subs[2])).subscriptionId
-                $name = ('hbl-{0}-{1:D2}' -f (Pick @('app', 'web', 'sql', 'file', 'avd', 'ctx', 'dc', 'print')), $_)
-                [pscustomobject]@{ name = $name; resourceGroup = 'rg-' + ($name -replace '-\d+$', ''); subscriptionId = $sid; location = (Pick $loc); size = (Pick @('Standard_D4s_v5', 'Standard_D2s_v5', 'Standard_E8s_v5', 'Standard_B2ms')); os = $(if ($name -match 'sql|dc|file|print|ctx') { 'Windows' } else { Pick @('Windows', 'Linux') }); power = $(if ($_ -in 7, 19, 31) { 'VM stopped' } elseif (Chance 0.15) { 'VM deallocated' } else { 'VM running' }); id = "/subscriptions/$sid/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/$name" }
-            })
-        $osList = @('Windows Server 2022 Datacenter', 'Windows Server 2022 Datacenter', 'Windows Server 2022 Standard', 'Windows Server 2019 Datacenter', 'Windows Server 2019 Standard', 'Windows Server 2016 Standard', 'Windows Server 2016 Datacenter', 'Windows Server 2012 R2 Standard', 'Windows Server 2025 Datacenter', 'Ubuntu 22.04', 'Red Hat Enterprise Linux 9.4')
-        $sidArc = $subs[1].subscriptionId
-        $D.Arc = @(1..64 | ForEach-Object {
-                $os = Pick $osList
-                if ($_ -in 3, 17) { $os = 'Windows Server 2012 R2 Standard' }
-                if ($_ -in 5, 9, 22, 30, 41, 48, 55) { $os = 'Windows Server 2016 Standard' }
-                $linux = $os -notmatch 'Windows'
-                $role = if ($linux) { Pick @('web', 'proxy', 'mon', 'app') } else { Pick @('file', 'app', 'sql', 'dc', 'print', 'rds', 'mgmt', 'cert') }
-                $name = ('{0}-{1}-{2:D2}' -f (Pick @('LON', 'LON', 'LON', 'MAN', 'EDI', 'DUB', 'SGP', 'DXB')), $role.ToUpper(), $_)
-                $status = if ($_ -in 12, 27, 44) { 'Disconnected' } elseif ($_ -eq 59) { 'Expired' } else { 'Connected' }
-                $agent = if ($_ -in 8, 33, 50, 61) { '1.39.02628.1214' } else { Pick @('1.49.03012.2010', '1.49.03012.2010', '1.48.02963.1950') }
-                [pscustomobject]@{ name = $name; resourceGroup = 'rg-arc-' + $name.Substring(0, 3).ToLower(); subscriptionId = $sidArc; location = 'uksouth'; status = $status; os = $os; osSku = $os; osType = $(if ($linux) { 'linux' } else { 'windows' }); osVersion = $(if ($linux) { '5.15' } else { '10.0.' + (Pick @('17763', '20348', '14393', '26100')) }); lastChange = $now.AddDays(-1 * $(if ($status -eq 'Connected') { $rng.Next(30) } else { 8 + $rng.Next(40) })).ToString('o'); agent = $agent; domain = $(if ($linux) { '' } else { 'corp.harbourline.example' }); cores = (Pick @(2, 4, 4, 8, 16)); memGB = (Pick @(8, 16, 16, 32, 64)); cloud = $(if (Chance 0.1) { 'AWS' } else { 'N/A' }); id = "/subscriptions/$sidArc/resourceGroups/rg-arc/providers/Microsoft.HybridCompute/machines/$name" }
-            })
-        $ext = New-Object System.Collections.Generic.List[object]
-        $patch = New-Object System.Collections.Generic.List[object]
-        $esu = New-Object System.Collections.Generic.List[object]
-        $sql = New-Object System.Collections.Generic.List[object]
-        $k = 0
-        foreach ($m in $D.Arc) {
-            $k++
-            $mid = $m.id.ToLower()
-            $win = $m.osType -eq 'windows'
-            if (-not ($k -in 14, 36, 52)) { $ext.Add([pscustomobject]@{ machineId = $mid; name = $(if ($win) { 'AzureMonitorWindowsAgent' } else { 'AzureMonitorLinuxAgent' }); state = $(if ($k -eq 21) { 'Failed' } else { 'Succeeded' }); publisher = 'Microsoft.Azure.Monitor'; extType = $(if ($win) { 'AzureMonitorWindowsAgent' } else { 'AzureMonitorLinuxAgent' }); version = '1.30' }) }
-            if (-not ($k -in 6, 14, 29, 36, 47)) { $ext.Add([pscustomobject]@{ machineId = $mid; name = $(if ($win) { 'MDE.Windows' } else { 'MDE.Linux' }); state = $(if ($k -eq 38) { 'Failed' } else { 'Succeeded' }); publisher = 'Microsoft.Azure.AzureDefenderForServers'; extType = $(if ($win) { 'MDE.Windows' } else { 'MDE.Linux' }); version = '1.0' }) }
-            if ($m.status -eq 'Connected') {
-                $crit = if ($m.os -match '2012|2016') { $rng.Next(0, 4) } elseif (Chance 0.12) { $rng.Next(1, 3) } else { 0 }
-                $patch.Add([pscustomobject]@{ machineId = $mid; critical = $crit; security = $(if (Chance 0.35) { $rng.Next(1, 6) } else { 0 }); other = $rng.Next(0, 9); rebootPending = (Chance 0.1); assessed = $now.AddHours(-1 * $rng.Next(2, 30)).ToString('o'); assessStatus = 'Succeeded' })
-            }
-            if ($m.os -match '2016') { $esu.Add([pscustomobject]@{ machineId = $mid; esu = $(if ($k -in 5, 22, 41) { 'Assigned' } else { 'NotAssigned' }); eligibility = 'Eligible' }) }
-            elseif ($m.os -match '2012') { $esu.Add([pscustomobject]@{ machineId = $mid; esu = 'NotAssigned'; eligibility = 'Eligible' }) }
-            elseif ($win) { $esu.Add([pscustomobject]@{ machineId = $mid; esu = ''; eligibility = 'Ineligible' }) }
-            if ($m.name -match '-SQL-') { $sql.Add([pscustomobject]@{ name = "$($m.name)\MSSQLSERVER"; hostId = $mid; version = (Pick @('SQL Server 2019', 'SQL Server 2022', 'SQL Server 2016')); edition = (Pick @('Standard', 'Enterprise')); status = 'Connected'; license = (Pick @('PAYG', 'Paid', 'LicenseOnly')); subscriptionId = $sidArc; id = "$($m.id)/sqlinstance" }) }
-        }
-        $D.Ext = $ext.ToArray(); $D.Patch = $patch.ToArray(); $D.Esu = $esu.ToArray(); $D.Sql = $sql.ToArray()
-        $D.Advisor = @(
-            @('Cost', 'High', 'Right-size or shut down underutilised virtual machines', 'Resize to a smaller SKU', 'hbl-app-04', 6240),
-            @('Cost', 'High', 'Buy reserved virtual machine instances to save money over pay-as-you-go', 'Purchase a 3-year reservation', 'HBL-Prod-UKSouth', 14800),
-            @('Cost', 'Medium', 'Delete unattached managed disks', 'Delete the disk', 'disk-old-app-01', 410),
-            @('Security', 'High', 'Machines should have vulnerability findings resolved', 'Remediate the findings', 'LON-FILE-05', $null),
-            @('Security', 'High', 'Storage accounts should restrict network access', 'Configure firewall rules', 'sthblarchive01', $null),
-            @('Security', 'Medium', 'Key vaults should have soft delete enabled', 'Enable soft delete', 'kv-hbl-legacy', $null),
-            @('HighAvailability', 'Medium', 'Use Availability zones for better resiliency', 'Deploy across zones', 'hbl-sql-03', $null),
-            @('HighAvailability', 'Medium', 'Enable Backups on your virtual machines', 'Enable backup', 'hbl-web-11', $null),
-            @('OperationalExcellence', 'Low', 'Enable diagnostic settings on key vaults', 'Send logs to Log Analytics', 'kv-hbl-prod', $null),
-            @('Performance', 'Low', 'Upgrade to Premium SSD for better performance', 'Change disk SKU', 'hbl-sql-02', $null)
-        ) | ForEach-Object { [pscustomobject]@{ category = $_[0]; impact = $_[1]; problem = $_[2]; solution = $_[3]; resource = $_[4]; subscriptionId = $subs[0].subscriptionId; savings = $_[5]; currency = $(if ($_[5]) { 'GBP' } else { '' }) } }
-        $D.Disks = @(1..6 | ForEach-Object { [pscustomobject]@{ name = "disk-orphan-$_"; resourceGroup = 'rg-legacy'; subscriptionId = $subs[(($_ % 2) * 2)].subscriptionId; location = 'uksouth'; sizeGB = (Pick @(128, 256, 512, 1024)); sku = (Pick @('Premium_LRS', 'StandardSSD_LRS')); id = "/subscriptions/x/resourceGroups/rg-legacy/providers/Microsoft.Compute/disks/disk-orphan-$_" } })
-        $D.Pips = @(1..3 | ForEach-Object { [pscustomobject]@{ name = "pip-unused-$_"; resourceGroup = 'rg-network'; subscriptionId = $subs[3].subscriptionId; location = 'uksouth'; sku = 'Standard'; id = "/subscriptions/x/resourceGroups/rg-network/providers/Microsoft.Network/publicIPAddresses/pip-unused-$_" } })
-
-        # ---- v1.1 demo Azure data ----
-        $conn = @($D.Arc | Where-Object { $_.status -eq 'Connected' })
-        $runs = New-Object System.Collections.Generic.List[object]
-        $k = 0
-        foreach ($m in $conn) {
-            $k++
-            if ($k % 9 -eq 0) { continue }
-            foreach ($x in 1..(1 + $rng.Next(4))) {
-                $failed = ($k % 13 -eq 0 -and $x -eq 1)
-                $runs.Add([pscustomobject]@{ machineId = $m.id.ToLower(); start = $now.AddDays(-(($x - 1) * 7 + $rng.Next(3))).AddHours(-$rng.Next(12)).ToString('o'); status = $(if ($failed) { 'Failed' } elseif (Chance 0.08) { 'CompletedWithWarnings' } else { 'Succeeded' }); installed = $(if ($failed) { 0 } else { $rng.Next(1, 9) }); failed = $(if ($failed) { $rng.Next(1, 4) } else { 0 }); pending = $rng.Next(0, 2); reboot = (Pick @('Completed', 'NotNeeded', 'Required')); by = (Pick @('Platform', 'User')) })
-            }
-        }
-        $D.PatchRuns = $runs.ToArray()
-        $D.Mcfg = @(
-            [pscustomobject]@{ id = "/subscriptions/$sidArc/resourcegroups/rg-patching/providers/microsoft.maintenance/maintenanceconfigurations/mc-servers-wave1"; name = 'mc-servers-wave1'; scope = 'InGuestPatch'; recur = '1Month Second Tuesday Offset4'; start = '2026-01-17 22:00'; duration = '03:55'; tz = 'GMT Standard Time'; subscriptionId = $sidArc }
-            [pscustomobject]@{ id = "/subscriptions/$sidArc/resourcegroups/rg-patching/providers/microsoft.maintenance/maintenanceconfigurations/mc-servers-wave2"; name = 'mc-servers-wave2'; scope = 'InGuestPatch'; recur = '1Month Second Tuesday Offset11'; start = '2026-01-24 22:00'; duration = '03:55'; tz = 'GMT Standard Time'; subscriptionId = $sidArc }
-            [pscustomobject]@{ id = "/subscriptions/$sidArc/resourcegroups/rg-patching/providers/microsoft.maintenance/maintenanceconfigurations/mc-domain-controllers"; name = 'mc-domain-controllers'; scope = 'InGuestPatch'; recur = '1Month Second Tuesday Offset5'; start = '2026-01-18 02:00'; duration = '02:00'; tz = 'GMT Standard Time'; subscriptionId = $sidArc }
-        )
-        $k = 0
-        $D.Massign = @($conn | ForEach-Object { $k++; if ($k % 6 -ne 0) { [pscustomobject]@{ machineId = $_.id.ToLower(); cfg = $(if ($_.name -match '-DC-') { $D.Mcfg[2].id } elseif ($k % 2) { $D.Mcfg[0].id } else { $D.Mcfg[1].id }) } } })
-        $k = 0
-        $D.Backup = @(@($D.Vms | ForEach-Object { $k++; if ($k % 5 -ne 0) { [pscustomobject]@{ src = $_.id.ToLower(); item = $_.name; status = $(if ($k -in 6, 17) { 'Failed' } elseif ($k -eq 23) { 'CompletedWithWarnings' } else { 'Completed' }); last = $now.AddHours(-$rng.Next(4, 30)).ToString('o'); health = 'Passed'; vault = 'rsv-hbl-uks-prod'; policy = (Pick @('DefaultPolicy', 'Enhanced-Daily-30d', 'Enhanced-Daily-90d')); workload = 'VM' } } }) +
-            @(1..3 | ForEach-Object { [pscustomobject]@{ src = "/subscriptions/x/sql/db$_"; item = "hbl-sql-0$_;MSSQLSERVER;PracticeDB$_"; status = 'Completed'; last = $now.AddHours(-3).ToString('o'); health = 'Passed'; vault = 'rsv-hbl-uks-prod'; policy = 'SQL-Hourly-Log'; workload = 'SQLDataBase' } }))
-        $D.Resv = @(
-            [pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'RI-D4sv5-UKS-3yr'; reservedResourceType = 'VirtualMachines'; skuDescription = 'Standard_D4s_v5'; quantity = 12; expiryDateTime = $now.AddDays(410).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 96.4 }) } } }
-            [pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'RI-E8sv5-UKS-1yr'; reservedResourceType = 'VirtualMachines'; skuDescription = 'Standard_E8s_v5'; quantity = 4; expiryDateTime = $now.AddDays(38).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 61.2 }) } } }
-            [pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'RI-SQL-MI-GP-1yr'; reservedResourceType = 'SqlDatabases'; skuDescription = 'SQL MI General Purpose 8 vCore'; quantity = 1; expiryDateTime = $now.AddDays(190).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 100 }) } } }
-        )
-        $D.Plans = @([pscustomobject]@{ properties = [pscustomobject]@{ displayName = 'SP-Compute-3yr'; commitment = [pscustomobject]@{ currencyCode = 'GBP'; amount = 4.5; grain = 'Hourly' }; expiryDateTime = $now.AddDays(800).ToString('o'); displayProvisioningState = 'Succeeded'; utilization = [pscustomobject]@{ aggregates = @([pscustomobject]@{ grain = 7; value = 88.7 }) } } })
-        $D.CostMonthly = @{}
-        foreach ($sb in $subs) {
-            $base = [double]$D.Cost[$sb.subscriptionId] * 1.35
-            $D.CostMonthly[$sb.subscriptionId] = @(5..0 | ForEach-Object { $mo = (Get-Date -Day 1).Date.AddMonths(-$_); $f = if ($_ -eq 0) { $now.Day / [datetime]::DaysInMonth($now.Year, $now.Month) } else { 1 }; , @([math]::Round($base * (0.86 + (5 - $_) * 0.03 + $rng.NextDouble() * 0.05) * $f, 2), $mo.ToString('yyyy-MM-ddT00:00:00'), 'GBP') })
-        }
-        $D.PolicyAssign = @(@('mcsb', 'Microsoft cloud security benchmark', 'Default'), @('iso27001', 'ISO 27001:2013', 'DoNotEnforce'), @('allowed-locations', 'Allowed locations (UK and EU)', 'Default'), @('require-tags', 'Require owner tag on resource groups', 'Default'), @('deploy-ama', 'Deploy Azure Monitor Agent to Arc servers', 'Default'), @('vm-backup', 'Configure backup on VMs with tag', 'Default') | ForEach-Object { [pscustomobject]@{ id = "/subscriptions/$($subs[0].subscriptionId)/providers/microsoft.authorization/policyassignments/$($_[0])"; displayName = $_[1]; enforcement = $_[2]; scope = "/subscriptions/$($subs[0].subscriptionId)" } })
-        $D.PolicyStates = @($D.PolicyAssign | ForEach-Object { $nc = switch -Regex ($_.displayName) { 'benchmark' { 148 } 'ISO' { 96 } 'locations' { 0 } 'tag' { 23 } 'Monitor' { 9 } default { 7 } }; [pscustomobject]@{ assignment = $_.id; NonCompliant = $nc; Compliant = 220 + $rng.Next(400); Resources = 300 + $rng.Next(200) } })
-        $D.Vaults = @(@('kv-hbl-prod', $true), @('kv-hbl-apps', $true), @('kv-hbl-certs', $true), @('kv-hbl-legacy', $false), @('kv-hbl-dev', $false), @('kv-hbl-arc', $true) | ForEach-Object { [pscustomobject]@{ name = $_[0]; id = "/subscriptions/$($subs[0].subscriptionId)/resourceGroups/rg-security/providers/Microsoft.KeyVault/vaults/$($_[0])"; resourceGroup = 'rg-security'; subscriptionId = $subs[0].subscriptionId; softDelete = $true; purge = $_[1]; rbac = $_[1]; publicAccess = $(if ($_[1]) { 'Disabled' } else { 'Enabled' }) } })
-        $D.Secrets = @{}
-        $secNames = @('sql-admin-password', 'graph-client-secret', 'docusign-api-key', 'wildcard-harbourline-example', 'sftp-key', 'storage-connection', 'intapp-integration', 'smtp-relay', 'workday-sso-cert', 'backup-encryption-key')
-        foreach ($v in $D.Vaults) {
-            $D.Secrets[$v.id.ToLower()] = @(1..(3 + $rng.Next(5)) | ForEach-Object { $nm = Pick $secNames; $days = Pick @(-3, 9, 21, 45, 120, 200, 365, $null, $null); [pscustomobject]@{ name = $nm; properties = [pscustomobject]@{ contentType = $(if ($nm -match 'cert|wildcard') { 'application/x-pkcs12' } else { '' }); attributes = [pscustomobject]@{ enabled = $true; exp = $(if ($null -ne $days) { [DateTimeOffset]::new($now.AddDays($days)).ToUnixTimeSeconds() } else { $null }) } } } } | Group-Object name | ForEach-Object { $_.Group[0] })
-        }
-        $tagTypes = @('microsoft.storage/storageaccounts', 'microsoft.web/sites', 'microsoft.network/publicipaddresses', 'microsoft.compute/virtualmachines', 'microsoft.keyvault/vaults', 'microsoft.sql/servers/databases', 'microsoft.network/networksecuritygroups', 'microsoft.hybridcompute/machines')
-        $D.Untagged = @(1..142 | ForEach-Object { $tt = Pick $tagTypes; $sb = Pick $subs; [pscustomobject]@{ name = ('{0}-{1:D3}' -f ($tt -split '/')[-1].Substring(0, 4), $_); type = $tt; resourceGroup = (Pick @('rg-app', 'rg-legacy', 'rg-dev-sandbox', 'rg-network', 'rg-arc-lon')); subscriptionId = $sb.subscriptionId; id = "/subscriptions/$($sb.subscriptionId)/resourceGroups/rg/providers/$tt/x$_"; tk = $(if (Chance 0.5) { '["owner"]' } elseif (Chance 0.3) { '["costcentre"]' } else { '["environment"]' }) } })
-        $pubVms = @($D.Vms | Select-Object -First 5)
-        $D.Nics = @($pubVms | ForEach-Object { [pscustomobject]@{ nic = "$($_.name)-nic"; vmId = $_.id.ToLower(); pipId = "/subscriptions/x/resourcegroups/rg/providers/microsoft.network/publicipaddresses/$($_.name)-pip"; nsgId = $(if ($_.name -match 'web') { '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-web' } else { '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-mgmt-legacy' }); subscriptionId = $subs[0].subscriptionId } })
-        $D.NsgRules = @(
-            [pscustomobject]@{ nsg = 'nsg-mgmt-legacy'; nsgId = '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-mgmt-legacy'; rule = 'Allow-RDP-Any'; port = '3389'; ports = '[]'; priority = 100; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-network' }
-            [pscustomobject]@{ nsg = 'nsg-mgmt-legacy'; nsgId = '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-mgmt-legacy'; rule = 'Allow-SSH-Temp'; port = '22'; ports = '[]'; priority = 110; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-network' }
-            [pscustomobject]@{ nsg = 'nsg-web'; nsgId = '/subscriptions/x/resourcegroups/rg-network/providers/microsoft.network/networksecuritygroups/nsg-web'; rule = 'Allow-HTTPS'; port = '443'; ports = '[]'; priority = 100; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-network' }
-            [pscustomobject]@{ nsg = 'nsg-devtest'; nsgId = '/subscriptions/x/resourcegroups/rg-dev/providers/microsoft.network/networksecuritygroups/nsg-devtest'; rule = 'Allow-All-Dev'; port = '*'; ports = '[]'; priority = 4000; subscriptionId = $subs[2].subscriptionId; resourceGroup = 'rg-dev' }
-            [pscustomobject]@{ nsg = 'nsg-sql'; nsgId = '/subscriptions/x/resourcegroups/rg-data/providers/microsoft.network/networksecuritygroups/nsg-sql'; rule = 'Allow-SQL-Partner'; port = ''; ports = '["1433","1434"]'; priority = 200; subscriptionId = $subs[0].subscriptionId; resourceGroup = 'rg-data' }
-        )
-        $D.Mdc = @([pscustomobject]@{ subscriptionId = $subs[0].subscriptionId; pct = 71.4 }, [pscustomobject]@{ subscriptionId = $subs[1].subscriptionId; pct = 58.2 }, [pscustomobject]@{ subscriptionId = $subs[2].subscriptionId; pct = 46.9 }, [pscustomobject]@{ subscriptionId = $subs[3].subscriptionId; pct = 80.3 })
-        $D
-    }
-    function Get-DemoArm {
-        param([string]$Path, [string]$Method, $Body)
-        if (-not $AzDemo.Data) {
-            try { $AzDemo.Data = New-AzDemoData }
-            catch { throw "The demo Azure data could not be built: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
-        }
-        $D = $AzDemo.Data
-        if ($Path -like '/subscriptions?*') { return [pscustomobject]@{ value = @($D.Subs) } }
-        if ($Path -like '/providers/Microsoft.Capacity/reservations*') { return [pscustomobject]@{ value = @($D.Resv) } }
-        if ($Path -like '/providers/Microsoft.BillingBenefits/savingsPlans*') { return [pscustomobject]@{ value = @($D.Plans) } }
-        if ($Path -match '^(/subscriptions/.+/vaults/[^/]+)/secrets\?') { return [pscustomobject]@{ value = @($D.Secrets[$Matches[1].ToLower()]) } }
-        if ($Path -match '^/subscriptions/([^/]+)/providers/Microsoft\.CostManagement' -and "$($Body.dataset.granularity)" -eq 'Monthly') {
-            return [pscustomobject]@{ properties = [pscustomobject]@{ columns = @([pscustomobject]@{ name = 'Cost' }, [pscustomobject]@{ name = 'BillingMonth' }, [pscustomobject]@{ name = 'Currency' }); rows = @($D.CostMonthly[$Matches[1]]) } }
-        }
-        if ($Path -match '^/subscriptions/([^/]+)/providers/Microsoft\.CostManagement') {
-            $c = $D.Cost[$Matches[1]]
-            return [pscustomobject]@{ properties = [pscustomobject]@{ rows = @(, @($c, 'GBP')) } }
-        }
-        if ($Path -like '*Microsoft.ResourceGraph*') {
-            $q = "$($Body.query)"
-            $rows = switch -Regex ($q) {
-                'bag_keys' { $D.Untagged; break }
-                'patchinstallationresults' { $D.PatchRuns; break }
-                'maintenanceconfigurations' { $D.Mcfg; break }
-                'configurationassignments' { $D.Massign; break }
-                'protecteditems' { $D.Backup; break }
-                'policystates' { $D.PolicyStates; break }
-                'policyassignments' { $D.PolicyAssign; break }
-                'keyvault/vaults' { $D.Vaults; break }
-                'networksecuritygroups' { $D.NsgRules; break }
-                'networkinterfaces' { $D.Nics; break }
-                'summarize Count=count\(\) by type' { $D.Types; break }
-                'machines/extensions' { $D.Ext; break }
-                'patchassessmentresults' { $D.Patch; break }
-                'licenseprofiles' { $D.Esu; break }
-                'sqlserverinstances' { $D.Sql; break }
-                "hybridcompute/machines'" { $D.Arc; break }
-                'virtualmachines' { $D.Vms; break }
-                'AdvisorResources' { $D.Advisor; break }
-                'compute/disks' { $D.Disks; break }
-                'publicipaddresses' { $D.Pips; break }
-                'securescores' { $D.Mdc; break }
-                default { @() }
-            }
-            return [pscustomobject]@{ data = @($rows); '$skipToken' = $null }
-        }
-        throw 'HTTP 404 - Not available in the demo tenant'
-    }
-    function Invoke-Arg {
-        param([string]$Query, [string[]]$Subs)
-        $rows = New-Object System.Collections.Generic.List[object]
-        $skip = $null
-        do {
-            $body = @{ subscriptions = $Subs; query = $Query; options = @{ '$top' = 1000; resultFormat = 'objectArray' } }
-            if ($skip) { $body.options['$skipToken'] = $skip }
-            $r = Invoke-Arm '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01' 'Post' $body
-            foreach ($x in @($r.data)) { if ($null -ne $x) { $rows.Add($x) } }
-            $skip = $r.'$skipToken'
-        } while ($skip -and $rows.Count -lt 20000)
-        , $rows.ToArray()
-    }
-    function Step {
-        param([string]$Name, [scriptblock]$Block)
-        $sync.Status = "Azure: $Name..."
-        try { $r = & $Block; return $r } catch { $errs[$Name] = "$($_.Exception.Message)"; return }
-    }
-    function Pct { param($a, $b) if ($b) { [math]::Round(100.0 * $a / $b, 1) } else { 0 } }
-    function ConvertTo-WordsLocal { param($Text) $x = "$Text" -creplace '(?<=[a-z])(?=[A-Z])', ' '; if ($x) { $x.Substring(0, 1).ToUpper() + $x.Substring(1) } else { '' } }
-    function Tile { param($Title, $Value, $Sub = '', $State = 'info') [pscustomobject]@{ Title = $Title; Value = "$Value"; Sub = $Sub; State = $State; Target = '' } }
-
-    try {
-        $subsRaw = Step 'Subscriptions' { (Invoke-Arm '/subscriptions?api-version=2022-12-01').value }
-        $subs = @($subsRaw | Where-Object { $_ -and $_.state -eq 'Enabled' })
-        if (-not $subs.Count) { throw 'This account cannot see any enabled Azure subscriptions.' }
-        $subIds = @($subs | ForEach-Object { "$($_.subscriptionId)" })
-        $subName = @{}; foreach ($s in $subs) { $subName["$($s.subscriptionId)"] = $s.displayName }
-
-        $types = @(Step 'Resource types' { Invoke-Arg 'Resources | summarize Count=count() by type | order by Count desc' $subIds })
-        $vms = @(Step 'Virtual machines' { Invoke-Arg "Resources | where type =~ 'microsoft.compute/virtualmachines' | extend power=tostring(properties.extended.instanceView.powerState.displayStatus), size=tostring(properties.hardwareProfile.vmSize), os=tostring(properties.storageProfile.osDisk.osType) | project name, resourceGroup, subscriptionId, location, size, os, power, id" $subIds })
-        $arc = @(Step 'Arc servers' { Invoke-Arg "Resources | where type =~ 'microsoft.hybridcompute/machines' | project name, resourceGroup, subscriptionId, location, status=tostring(properties.status), os=tostring(properties.osName), osSku=tostring(properties.osSku), osType=tolower(tostring(properties.osType)), osVersion=tostring(properties.osVersion), lastChange=tostring(properties.lastStatusChange), agent=tostring(properties.agentVersion), domain=tostring(properties.domainName), cores=toint(properties.detectedProperties.coreCount), memGB=todouble(properties.detectedProperties.totalPhysicalMemoryInGigabytes), cloud=tostring(properties.detectedProperties.cloudprovider), id" $subIds })
-        $advisor = @(Step 'Advisor' { Invoke-Arg "AdvisorResources | where type == 'microsoft.advisor/recommendations' | extend category=tostring(properties.category), impact=tostring(properties.impact), problem=tostring(properties.shortDescription.problem), solution=tostring(properties.shortDescription.solution), resource=tostring(properties.impactedValue), savings=todouble(properties.extendedProperties.annualSavingsAmount), currency=tostring(properties.extendedProperties.savingsCurrency) | project category, impact, problem, solution, resource, subscriptionId, savings, currency" $subIds })
-        $disks = @(Step 'Unattached disks' { Invoke-Arg "Resources | where type =~ 'microsoft.compute/disks' and tostring(properties.diskState) =~ 'Unattached' | project name, resourceGroup, subscriptionId, location, sizeGB=toint(properties.diskSizeGB), sku=tostring(sku.name), id" $subIds })
-        $pips = @(Step 'Unused public IPs' { Invoke-Arg "Resources | where type =~ 'microsoft.network/publicipaddresses' and isnull(properties.ipConfiguration) and isnull(properties.natGateway) | project name, resourceGroup, subscriptionId, location, sku=tostring(sku.name), id" $subIds })
-        $mdc = @(Step 'Defender for Cloud' { Invoke-Arg "SecurityResources | where type == 'microsoft.security/securescores' | extend pct=round(todouble(properties.score.percentage)*100, 1) | project subscriptionId, pct" $subIds })
-
-        $cost = @{}; $costCurrency = ''
-        foreach ($sid in ($subIds | Select-Object -First 25)) {
-            $sync.Status = "Azure: cost for $($subName[$sid])..."
-            try {
-                $body = @{ type = 'ActualCost'; timeframe = 'MonthToDate'; dataset = @{ granularity = 'None'; aggregation = @{ totalCost = @{ name = 'Cost'; function = 'Sum' } } } }
-                $r = Invoke-Arm "/subscriptions/$sid/providers/Microsoft.CostManagement/query?api-version=2023-03-01" 'Post' $body
-                $row = @($r.properties.rows)[0]
-                if ($row) { $cost[$sid] = [math]::Round([double]$row[0], 2); if (-not $costCurrency) { $costCurrency = "$($row[1])" } } else { $cost[$sid] = 0 }
-            }
-            catch { $errs['Cost'] = "$($_.Exception.Message)" }
-        }
-
-        $mdcBySub = @{}; foreach ($x in $mdc) { $mdcBySub["$($x.subscriptionId)"] = $x.pct }
-        $subRows = @($subs | ForEach-Object {
-                $sid = "$($_.subscriptionId)"
-                [pscustomobject]@{
-                    Subscription = $_.displayName; SubscriptionId = $sid; State = $_.state
-                    CostMonthToDate = $(if ($cost.ContainsKey($sid)) { $cost[$sid] } else { $null }); Currency = $costCurrency
-                    DefenderScore = $mdcBySub[$sid]
-                    _Link = "https://portal.azure.com/#@/resource/subscriptions/$sid/overview"
-                }
-            } | Sort-Object CostMonthToDate -Descending)
-        $vmRows = @($vms | ForEach-Object {
-                [pscustomobject]@{ VM = $_.name; Power = ($_.power -replace '^VM ', ''); Size = $_.size; OS = $_.os; Location = $_.location; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" }
-            } | Sort-Object Power, VM)
-        $arcRows = @($arc | ForEach-Object {
-                [pscustomobject]@{ Server = $_.name; Status = $_.status; OS = $_.os; Version = $_.osVersion; Agent = $_.agent; LastChange = $_.lastChange; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" }
-            } | Sort-Object Status, Server)
-        $advRows = @($advisor | ForEach-Object {
-                [pscustomobject]@{ Severity = $_.impact; Category = $_.category; Recommendation = $_.problem; Solution = $_.solution; Resource = $_.resource; Subscription = $subName["$($_.subscriptionId)"]; AnnualSavings = $(if ($_.savings) { [math]::Round([double]$_.savings, 0) } else { $null }); Currency = $_.currency }
-            } | Sort-Object @{ e = { @{ High = 0; Medium = 1; Low = 2 }["$($_.Severity)"] } }, Category)
-        $diskRows = @($disks | ForEach-Object { [pscustomobject]@{ Disk = $_.name; SizeGB = $_.sizeGB; Sku = $_.sku; Location = $_.location; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
-        $pipRows = @($pips | ForEach-Object { [pscustomobject]@{ PublicIp = $_.name; Sku = $_.sku; Location = $_.location; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
-        $typeRows = @($types | Select-Object -First 40 | ForEach-Object { [pscustomobject]@{ ResourceType = $_.type; Count = [int]$_.Count } })
-
-        $running = @($vmRows | Where-Object { $_.Power -eq 'running' }).Count
-        $stoppedBilled = @($vmRows | Where-Object { $_.Power -eq 'stopped' })
-        $arcDisconnected = @($arcRows | Where-Object { $_.Status -ne 'Connected' })
-        $advHigh = @($advRows | Where-Object { $_.Severity -eq 'High' })
-        $advSavings = [math]::Round((($advRows | Where-Object { $_.AnnualSavings } | Measure-Object AnnualSavings -Sum).Sum), 0)
-        $totalCost = [math]::Round((($subRows | Where-Object { $null -ne $_.CostMonthToDate } | Measure-Object CostMonthToDate -Sum).Sum), 0)
-        $mdcAvg = if ($mdc.Count) { [math]::Round((($mdc | Measure-Object pct -Average).Average), 1) } else { $null }
-        $resCount = ($typeRows | Measure-Object Count -Sum).Sum
-
-        $tiles = @(
-            (Tile 'Month-to-date cost' $(if ($cost.Count) { '{0} {1:N0}' -f $costCurrency, $totalCost } else { 'n/a' }) "across $($cost.Count) subscription(s)" $(if ($cost.Count) { 'info' } else { 'na' }))
-            (Tile 'Subscriptions' $subs.Count "$resCount resources" 'info')
-            (Tile 'Virtual machines' $vmRows.Count "$running running, $($stoppedBilled.Count) stopped but still billed" $(if ($stoppedBilled.Count) { 'warn' } else { 'info' }))
-            ((Tile 'Arc servers' $arcRows.Count "$($arcDisconnected.Count) not connected - see the Servers page" $(if ($arcDisconnected.Count) { 'warn' } else { 'good' })) | ForEach-Object { $_.Target = 'Servers'; $_ })
-            (Tile 'Advisor recommendations' $advRows.Count "$($advHigh.Count) high impact" $(if ($advHigh.Count) { 'warn' } else { 'good' }))
-            (Tile 'Advisor savings' $(if ($advSavings) { '{0:N0}/yr' -f $advSavings } else { '-' }) 'estimated by Azure Advisor' $(if ($advSavings) { 'warn' } else { 'good' }))
-            (Tile 'Orphaned resources' ($diskRows.Count + $pipRows.Count) "$($diskRows.Count) disks, $($pipRows.Count) public IPs" $(if ($diskRows.Count + $pipRows.Count) { 'warn' } else { 'good' }))
-            (Tile 'Defender for Cloud' $(if ($null -ne $mdcAvg) { "$mdcAvg%" } else { 'n/a' }) 'average secure score' $(if ($null -eq $mdcAvg) { 'na' } elseif ($mdcAvg -ge 70) { 'good' } elseif ($mdcAvg -ge 50) { 'warn' } else { 'bad' }))
-        )
-        function Sec { param($Key, $Title, $Rows, $Desc = '', $ErrKey = '') [pscustomobject]@{ Key = $Key; Title = $Title; Description = $Desc; Rows = @($Rows | Where-Object { $_ }); Error = $(if ($ErrKey -and $errs.ContainsKey($ErrKey)) { "$ErrKey - $($errs[$ErrKey])" } else { '' }) } }
-        $sections = @(
-            (Sec 'AzSubscriptions' 'Subscriptions' $subRows 'Month-to-date actual cost from Cost Management.' 'Cost')
-            (Sec 'AzAdvisor' 'Advisor recommendations' $advRows '' 'Advisor')
-            (Sec 'AzVms' 'Virtual machines' $vmRows '"Stopped" VMs are still billed for compute - deallocate them instead.' 'Virtual machines')
-            (Sec 'AzDisks' 'Unattached managed disks' $diskRows '' 'Unattached disks')
-            (Sec 'AzPips' 'Unused public IP addresses' $pipRows '' 'Unused public IPs')
-            (Sec 'AzTypes' 'Resources by type' $typeRows '' 'Resource types')
-        )
-
-        # ---- Servers (Azure Arc): extensions, patching, ESU, SQL -----------------------------------
-        $arcExt = @(Step 'Arc extensions' { Invoke-Arg "Resources | where type =~ 'microsoft.hybridcompute/machines/extensions' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/extensions/'))) | project machineId, name, state=tostring(properties.provisioningState), publisher=tostring(properties.publisher), extType=tostring(properties.type), version=tostring(properties.typeHandlerVersion)" $subIds })
-        $arcPatch = @(Step 'Arc patch assessment' { Invoke-Arg "PatchAssessmentResources | where type =~ 'microsoft.hybridcompute/machines/patchassessmentresults' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/patchassessmentresults/'))), c=properties.availablePatchCountByClassification | project machineId, critical=toint(c.critical), security=toint(c.security), other=toint(c.other)+toint(c.updateRollup)+toint(c.featurePack)+toint(c.servicePack)+toint(c.definition)+toint(c.tools)+toint(c.updates), rebootPending=tobool(properties.rebootPending), assessed=tostring(properties.lastModifiedDateTime), assessStatus=tostring(properties.status)" $subIds })
-        $arcEsu = @(Step 'Arc ESU' { Invoke-Arg "Resources | where type =~ 'microsoft.hybridcompute/machines/licenseprofiles' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/licenseprofiles/'))) | project machineId, esu=tostring(properties.esuProfile.licenseAssignmentState), eligibility=tostring(properties.esuProfile.esuEligibility)" $subIds })
-        $arcSql = @(Step 'Arc SQL Server' { Invoke-Arg "Resources | where type =~ 'microsoft.azurearcdata/sqlserverinstances' | project name, hostId=tolower(tostring(properties.containerResourceId)), version=tostring(properties.version), edition=tostring(properties.edition), status=tostring(properties.status), license=tostring(properties.licenseType), subscriptionId, id" $subIds })
-
-        $extByMachine = @{}
-        foreach ($x in $arcExt) { $k = "$($x.machineId)"; if (-not $extByMachine.ContainsKey($k)) { $extByMachine[$k] = New-Object System.Collections.Generic.List[object] }; $extByMachine[$k].Add($x) }
-        $patchByMachine = @{}; foreach ($x in $arcPatch) { $patchByMachine["$($x.machineId)"] = $x }
-        $esuByMachine = @{}; foreach ($x in $arcEsu) { $esuByMachine["$($x.machineId)"] = $x }
-        $sqlByMachine = @{}; foreach ($x in $arcSql) { $sqlByMachine["$($x.hostId)"] = 1 + [int]$sqlByMachine["$($x.hostId)"] }
-
-        $agentVersions = @($arc | ForEach-Object { try { [version]("$($_.agent)" -replace '[^\d\.].*$', '') } catch { $null } } | Where-Object { $_ })
-        $newestAgent = $agentVersions | Sort-Object -Descending | Select-Object -First 1
-        function Get-ServerSupport {
-            param([string]$Os)
-            if ($Os -notmatch 'Windows') { return '' }
-            if ($Os -match '2008') { return 'Out of support' }
-            if ($Os -match '2012') { return 'Out of support (ESU ended Oct 2026)' }
-            if ($Os -match '2016') { return 'Ends 12 Jan 2027' }
-            if ($Os -match '2019') { return 'Ends 9 Jan 2029' }
-            if ($Os -match '2022') { return 'Ends 14 Oct 2031' }
-            if ($Os -match '2025') { return 'Ends Nov 2034' }
-            ''
-        }
-        $serverRows = @($arc | ForEach-Object {
-                $mid = "$($_.id)".ToLower()
-                $exts = @($extByMachine[$mid] | Where-Object { $_ })
-                $pt = $patchByMachine[$mid]
-                $esu = $esuByMachine[$mid]
-                $osName = if ($_.osSku) { "$($_.osSku)" } else { "$($_.os)" }
-                $isWin = ("$($_.osType)" -eq 'windows') -or ($osName -match 'Windows')
-                $agentV = $null; try { $agentV = [version]("$($_.agent)" -replace '[^\d\.].*$', '') } catch { }
-                $outdated = $false
-                if ($agentV -and $newestAgent) { $outdated = ($agentV.Major -lt $newestAgent.Major) -or ($agentV.Major -eq $newestAgent.Major -and $agentV.Minor -le ($newestAgent.Minor - 3)) }
-                [pscustomobject]@{
-                    Server         = $_.name
-                    Status         = $_.status
-                    OS             = $osName
-                    Family         = $(if ($isWin) { 'Windows' } else { 'Linux' })
-                    Support        = (Get-ServerSupport $osName)
-                    ESU            = $(if ($esu -and $esu.esu) { if ($esu.esu -match 'Assigned') { 'Enabled' } else { ConvertTo-WordsLocal $esu.esu } } elseif ($esu -and $esu.eligibility -match '^Eligible') { 'Eligible, not enabled' } else { '' })
-                    Critical       = $(if ($pt) { [int]$pt.critical } else { $null })
-                    Security       = $(if ($pt) { [int]$pt.security } else { $null })
-                    OtherUpdates   = $(if ($pt) { [int]$pt.other } else { $null })
-                    RebootPending  = $(if ($pt) { [bool]$pt.rebootPending } else { $null })
-                    LastAssessed   = $(if ($pt -and $pt.assessed) { ([datetime]$pt.assessed).ToString('yyyy-MM-dd HH:mm') } else { '' })
-                    Monitoring     = [bool](@($exts | Where-Object { $_.extType -match 'AzureMonitor(Windows|Linux)Agent' -and $_.state -eq 'Succeeded' }).Count)
-                    Defender       = [bool](@($exts | Where-Object { $_.extType -match '^MDE\.(Windows|Linux)$' -and $_.state -eq 'Succeeded' }).Count)
-                    FailedExtensions = @($exts | Where-Object { $_.state -eq 'Failed' }).Count
-                    SqlInstances   = [int]$sqlByMachine[$mid]
-                    Agent          = $_.agent
-                    AgentOutdated  = $outdated
-                    Cores          = $_.cores
-                    MemoryGB       = $(if ($_.memGB) { [math]::Round([double]$_.memGB, 0) } else { $null })
-                    Domain         = $_.domain
-                    Cloud          = $_.cloud
-                    Location       = $_.location
-                    ResourceGroup  = $_.resourceGroup
-                    Subscription   = $subName["$($_.subscriptionId)"]
-                    LastChange     = $(if ($_.lastChange) { try { ([datetime]$_.lastChange).ToString('yyyy-MM-dd HH:mm') } catch { "$($_.lastChange)" } } else { '' })
-                    _Link          = "https://portal.azure.com/#@/resource$($_.id)/overview"
-                }
-            } | Sort-Object @{ e = { $_.Status -eq 'Connected' } }, Server)
-        $extFailRows = @($arcExt | Where-Object { $_.state -eq 'Failed' } | ForEach-Object {
-                [pscustomobject]@{ Server = (("$($_.machineId)" -split '/')[-1]); Extension = $_.name; Type = $_.extType; Version = $_.version; State = $_.state }
-            })
-        $sqlRows = @($arcSql | ForEach-Object {
-                [pscustomobject]@{ Instance = $_.name; Host = (("$($_.hostId)" -split '/')[-1]); Version = $_.version; Edition = $_.edition; License = $_.license; Status = $_.status; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)/overview" }
-            })
-
-        $srvConnected = @($serverRows | Where-Object { $_.Status -eq 'Connected' })
-        $srvDisconnected = @($serverRows | Where-Object { $_.Status -ne 'Connected' })
-        $srvCritical = @($serverRows | Where-Object { $_.Critical -gt 0 })
-        $srvSecurity = @($serverRows | Where-Object { $_.Security -gt 0 })
-        $srvReboot = @($serverRows | Where-Object { $_.RebootPending })
-        $srvAssessed = @($serverRows | Where-Object { $null -ne $_.Critical })
-        $srv2012 = @($serverRows | Where-Object { $_.Support -like 'Out of support*' })
-        $srv2016NoEsu = @($serverRows | Where-Object { $_.Support -like 'Ends 12 Jan 2027' -and $_.ESU -ne 'Enabled' })
-        $srv2016 = @($serverRows | Where-Object { $_.Support -like 'Ends 12 Jan 2027' })
-        $srvNoMon = @($srvConnected | Where-Object { -not $_.Monitoring })
-        $srvNoMde = @($srvConnected | Where-Object { -not $_.Defender })
-        $srvOutdated = @($serverRows | Where-Object { $_.AgentOutdated })
-        $srvExtFail = @($serverRows | Where-Object { $_.FailedExtensions -gt 0 })
-
-        $srvTiles = @(
-            (Tile 'Arc servers' $serverRows.Count "$(@($serverRows | Where-Object { $_.Family -eq 'Windows' }).Count) Windows, $(@($serverRows | Where-Object { $_.Family -eq 'Linux' }).Count) Linux" 'info')
-            (Tile 'Connected' $(if ($serverRows.Count) { '{0:N0}%' -f (Pct $srvConnected.Count $serverRows.Count) } else { '-' }) "$($srvDisconnected.Count) disconnected or expired" $(if ($srvDisconnected.Count) { 'warn' } else { 'good' }))
-            (Tile 'Missing critical updates' $srvCritical.Count "servers, $($srvSecurity.Count) missing security updates" $(if ($srvCritical.Count) { 'bad' } elseif ($srvSecurity.Count) { 'warn' } else { 'good' }))
-            (Tile 'Reboot pending' $srvReboot.Count "of $($srvAssessed.Count) assessed servers" $(if ($srvReboot.Count) { 'warn' } else { 'good' }))
-            (Tile 'Out of support' $srv2012.Count 'Windows Server 2012 and older' $(if ($srv2012.Count) { 'bad' } else { 'good' }))
-            (Tile 'Server 2016 ESU' $(if ($srv2016.Count) { "$($srv2016.Count - $srv2016NoEsu.Count)/$($srv2016.Count)" } else { '-' }) 'ESU enabled - support ends 12 Jan 2027' $(if ($srv2016NoEsu.Count) { 'warn' } else { 'good' }))
-            (Tile 'Monitoring agent' $(if ($srvConnected.Count) { '{0:N0}%' -f (Pct ($srvConnected.Count - $srvNoMon.Count) $srvConnected.Count) } else { '-' }) "$($srvNoMon.Count) connected servers without AMA" $(if ($srvNoMon.Count) { 'warn' } else { 'good' }))
-            (Tile 'Defender extension' $(if ($srvConnected.Count) { '{0:N0}%' -f (Pct ($srvConnected.Count - $srvNoMde.Count) $srvConnected.Count) } else { '-' }) "$($srvNoMde.Count) without the MDE extension" $(if ($srvNoMde.Count) { 'warn' } else { 'good' }))
-            (Tile 'Agent out of date' $srvOutdated.Count "newest seen: $newestAgent" $(if ($srvOutdated.Count) { 'warn' } else { 'good' }))
-            (Tile 'SQL Server instances' $sqlRows.Count 'discovered by Azure Arc' 'info')
-        )
-        $statusSegs = @($serverRows | Group-Object Status | Sort-Object Count -Descending | ForEach-Object {
-                [pscustomobject]@{ Label = $(if ($_.Name) { $_.Name } else { 'Unknown' }); Value = $_.Count; Key = $(switch ($_.Name) { 'Connected' { 'Good' } 'Disconnected' { 'Bad' } 'Expired' { 'Warn' } default { 'Na' } }) }
-            })
-        $osBars = @($serverRows | Group-Object OS | Sort-Object Count -Descending | Select-Object -First 7 | ForEach-Object {
-                [pscustomobject]@{ Label = $_.Name; Value = $_.Count; Max = $serverRows.Count; Text = "$($_.Count)"; Key = $(if ((Get-ServerSupport $_.Name) -like 'Out of support*') { 'Bad' } elseif ((Get-ServerSupport $_.Name) -like 'Ends 12 Jan 2027') { 'Warn' } else { 'Chart1' }) }
-            })
-        $patchBars = @(
-            [pscustomobject]@{ Label = 'Critical updates'; Value = (($srvAssessed | Measure-Object Critical -Sum).Sum); Key = 'Bad' }
-            [pscustomobject]@{ Label = 'Security updates'; Value = (($srvAssessed | Measure-Object Security -Sum).Sum); Key = 'Warn' }
-            [pscustomobject]@{ Label = 'Other updates'; Value = (($srvAssessed | Measure-Object OtherUpdates -Sum).Sum); Key = 'Chart1' }
-        )
-        $patchMax = [math]::Max(1, (($patchBars | Measure-Object Value -Maximum).Maximum))
-        foreach ($pb in $patchBars) { $pb | Add-Member -NotePropertyName Max -NotePropertyValue $patchMax; $pb | Add-Member -NotePropertyName Text -NotePropertyValue ('{0:N0}' -f [int]$pb.Value) }
-
-        $srvSections = @(
-            (Sec 'ArcServers' 'Servers' $serverRows 'Every Azure Arc-enabled server, with connection, patching, ESU, monitoring and Defender status.' 'Arc servers')
-            (Sec 'ArcExtFail' 'Failed extensions' $extFailRows '' 'Arc extensions')
-            (Sec 'ArcSql' 'SQL Server instances' $sqlRows '' 'Arc SQL Server')
-        )
-        $srvCharts = [pscustomobject]@{ Status = $statusSegs; Os = $osBars; Patches = $patchBars }
-        $doc = { param($t) 'https://learn.microsoft.com/search/?terms=' + [uri]::EscapeDataString($t) }
-        $f = New-Object System.Collections.Generic.List[object]
-        function AddF { param($Sev, $Text, $Detail, $Why, $How, $DocTerms, $Ps, $Area = 'Azure')
-            $f.Add([pscustomobject]@{ Severity = $Sev; Area = $Area; Finding = $Text; Detail = $Detail; _Order = @{ High = 0; Medium = 1; Low = 2; Info = 3 }[$Sev]; _Why = $Why; _How = $How; _Doc = (& $doc $DocTerms); _Ps = $Ps })
-        }
-        if ($stoppedBilled.Count) { AddF 'Medium' "$($stoppedBilled.Count) Azure VM(s) are stopped but not deallocated" (($stoppedBilled | Select-Object -First 8 | ForEach-Object { $_.VM }) -join ', ') 'A VM stopped from inside the OS keeps its compute allocation and is still billed.' 'Stop the VM from the portal, CLI or PowerShell so it shows as Deallocated, or use auto-shutdown.' 'Azure VM stopped vs deallocated billing' "Get-AzVM -Status | Where-Object PowerState -eq 'VM stopped' | Stop-AzVM -Force" }
-        if ($srvDisconnected.Count) { AddF 'Medium' "$($srvDisconnected.Count) Azure Arc server(s) are not connected" (($srvDisconnected | Select-Object -First 8 | ForEach-Object { "$($_.Server) ($($_.Status))" }) -join ', ') 'Disconnected Arc servers stop receiving policy, updates, Defender and ESU management.' 'Check the Connected Machine agent service (himds) and outbound connectivity, then run azcmagent check on the server.' 'troubleshoot Azure Arc connected machine agent' "azcmagent show`nazcmagent check" 'Servers' }
-        if ($srv2012.Count) { AddF 'High' "$($srv2012.Count) server(s) run Windows Server 2012 or older and are out of support" (($srv2012 | Select-Object -First 8 | ForEach-Object { "$($_.Server) ($($_.OS))" }) -join ', ') 'Windows Server 2012/2012 R2 ESU ended in October 2026. These servers get no security updates at all.' 'Upgrade in place or migrate the workload to a supported version, or isolate the server until it is retired.' 'Windows Server 2012 end of extended security updates' "Get-AzConnectedMachine | Where-Object OSSku -match '2012' | Select-Object Name, OSSku, Status" 'Servers' }
-        if ($srv2016NoEsu.Count) { AddF 'Medium' "$($srv2016NoEsu.Count) Windows Server 2016 server(s) have no ESU licence - support ends 12 Jan 2027" (($srv2016NoEsu | Select-Object -First 8 | ForEach-Object { $_.Server }) -join ', ') 'Windows Server 2016 extended support ends on 12 January 2027. Without Extended Security Updates these servers stop receiving security fixes.' 'Upgrade the servers, or create and link a Windows Server 2016 ESU licence to them through Azure Arc before the deadline.' 'Windows Server 2016 extended security updates Azure Arc' "Get-AzConnectedMachine | Where-Object OSSku -match '2016' | Select-Object Name, Status" 'Servers' }
-        if ($srvCritical.Count) { AddF 'Medium' "$($srvCritical.Count) server(s) are missing critical updates" (($srvCritical | Sort-Object Critical -Descending | Select-Object -First 8 | ForEach-Object { "$($_.Server) ($($_.Critical))" }) -join ', ') 'Missing critical updates are the most common way into servers.' 'Schedule a maintenance configuration in Azure Update Manager, or patch them in your usual tool and re-assess.' 'Azure Update Manager schedule patching Arc servers' "# Azure Resource Graph`nPatchAssessmentResources | where type =~ 'microsoft.hybridcompute/machines/patchassessmentresults' | where toint(properties.availablePatchCountByClassification.critical) > 0" 'Servers' }
-        if ($srvReboot.Count) { AddF 'Low' "$($srvReboot.Count) server(s) have a reboot pending" '' 'Updates are not fully applied until the server restarts.' 'Restart the servers in their next maintenance window.' 'Azure Update Manager reboot pending' "PatchAssessmentResources | where tobool(properties.rebootPending)" 'Servers' }
-        if ($srvNoMon.Count) { AddF 'Low' "$($srvNoMon.Count) connected server(s) have no Azure Monitor Agent" '' 'Without a monitoring agent you get no performance data, event logs or Sentinel/Defender data from the server.' 'Deploy the Azure Monitor Agent with a data collection rule, ideally through Azure Policy.' 'install Azure Monitor Agent Azure Arc servers policy' "Get-AzConnectedMachineExtension -ResourceGroupName <rg> -MachineName <server>" 'Servers' }
-        if ($srvNoMde.Count) { AddF 'Low' "$($srvNoMde.Count) connected server(s) have no Defender for Endpoint extension" 'If Defender is deployed another way (e.g. MECM or a script), you can ignore this.' 'Servers without Defender for Endpoint have no EDR coverage.' 'Enable Defender for Servers on the subscription so the MDE extension deploys automatically.' 'Defender for Servers Azure Arc MDE extension' "Get-AzConnectedMachineExtension -ResourceGroupName <rg> -MachineName <server> | Where-Object Name -like 'MDE*'" 'Servers' }
-        if ($srvOutdated.Count) { AddF 'Low' "$($srvOutdated.Count) server(s) run an out-of-date Azure Arc agent" "Newest version seen: $newestAgent" 'Old agents miss fixes and new features, and very old versions stop being supported.' 'Turn on automatic agent upgrades, or update the Connected Machine agent through your patching tool.' 'Azure Arc connected machine agent automatic upgrade' "azcmagent version" 'Servers' }
-        if ($srvExtFail.Count) { AddF 'Low' "$($srvExtFail.Count) server(s) have failed Arc extensions" '' 'Failed extensions mean that monitoring, Defender or update management is not working on those servers.' 'Open the extension on the server in the portal to see the error, then remove and redeploy it.' 'troubleshoot Azure Arc VM extensions' "Get-AzConnectedMachineExtension -ResourceGroupName <rg> -MachineName <server> | Where-Object ProvisioningState -eq 'Failed'" 'Servers' }
-        if ($advHigh.Count) { AddF 'Medium' "$($advHigh.Count) high-impact Azure Advisor recommendation(s)" (($advHigh | Select-Object -First 5 | ForEach-Object { $_.Recommendation }) -join '; ') 'Advisor flags cost, security, reliability and performance risks across your subscriptions.' 'Review them on the Azure page or in Azure Advisor and action or postpone each one.' 'Azure Advisor recommendations' "Get-AzAdvisorRecommendation | Where-Object Impact -eq 'High' | Select-Object Category, ShortDescription" }
-        if ($diskRows.Count -or $pipRows.Count) { AddF 'Low' "$($diskRows.Count + $pipRows.Count) orphaned Azure resource(s) (unattached disks, unused public IPs)" '' 'Unattached disks and unused public IPs keep costing money after the VM is gone.' 'Snapshot anything you might need, then delete them.' 'find and delete unattached Azure managed disks' "Get-AzDisk | Where-Object DiskState -eq 'Unattached' | Select-Object Name, ResourceGroupName, DiskSizeGB" }
-        foreach ($x in $mdc) { if ($x.pct -lt 50) { AddF 'Medium' "Defender for Cloud secure score is $($x.pct)% on $($subName["$($x.subscriptionId)"])" '' 'A low Defender for Cloud score means many recommended security controls are missing on that subscription.' 'Work through the recommendations in Defender for Cloud, starting with the highest score impact.' 'Defender for Cloud secure score recommendations' "Get-AzSecuritySecureScore" } }
-
-
-        # ---- v1.1 Azure: patch history, maintenance, backup, reservations, cost trend, policy, Key Vault,
-        #      tags, public exposure, Arc SQL lifecycle -------------------------------------------------------
-        $arcById = @{}; foreach ($m in $arc) { $arcById["$($m.id)".ToLower()] = $m }
-        $vmById = @{}; foreach ($m in $vms) { $vmById["$($m.id)".ToLower()] = $m }
-        function NameOf { param($Id) $k = "$Id".ToLower(); if ($arcById.ContainsKey($k)) { $arcById[$k].name } elseif ($vmById.ContainsKey($k)) { $vmById[$k].name } else { ("$Id" -split '/')[-1] } }
-
-        # 1. Patch installation history (Azure Update Manager keeps about 30 days)
-        $patchRuns = @(Step 'Patch history' { Invoke-Arg "PatchInstallationResources | where type =~ 'microsoft.hybridcompute/machines/patchinstallationresults' or type =~ 'microsoft.compute/virtualmachines/patchinstallationresults' | extend machineId=tolower(substring(id, 0, indexof(tolower(id), '/patchinstallationresults/'))) | project machineId, start=tostring(properties.startDateTime), status=tostring(properties.status), installed=toint(properties.installedPatchCount), failed=toint(properties.failedPatchCount), pending=toint(properties.pendingPatchCount), reboot=tostring(properties.rebootStatus), by=tostring(properties.startedBy)" $subIds })
-        $patchRunRows = @($patchRuns | ForEach-Object { [pscustomobject]@{ Server = (NameOf $_.machineId); Started = $(try { ([datetime]$_.start).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } catch { $_.start }); Status = $_.status; Installed = [int]$_.installed; Failed = [int]$_.failed; Pending = [int]$_.pending; Reboot = $_.reboot; StartedBy = $_.by } } | Sort-Object Started -Descending)
-        $patchSummary = @($patchRunRows | Group-Object Server | ForEach-Object {
-                $g = @($_.Group | Sort-Object Started -Descending)
-                [pscustomobject]@{ Server = $_.Name; Runs = $g.Count; LastRun = $g[0].Started; LastStatus = $g[0].Status; Installed30d = ($g | Measure-Object Installed -Sum).Sum; Failed30d = ($g | Measure-Object Failed -Sum).Sum }
-            } | Sort-Object Failed30d -Descending)
-        $patchFailing = @($patchSummary | Where-Object { $_.LastStatus -match 'Failed' })
-        $seen = @{}; foreach ($p in $patchSummary) { $seen[$p.Server] = 1 }
-        $patchNever = @($arc | Where-Object { $_.status -eq 'Connected' -and -not $seen.ContainsKey($_.name) } | ForEach-Object { [pscustomobject]@{ Server = $_.name; OS = $_.os; Issue = 'No update installation in the last 30 days' } })
-
-        # 2. Maintenance configurations (patch schedules)
-        $mcfgs = @(Step 'Maintenance configurations' { Invoke-Arg "Resources | where type =~ 'microsoft.maintenance/maintenanceconfigurations' | project id=tolower(id), name, scope=tostring(properties.maintenanceScope), recur=tostring(properties.maintenanceWindow.recurEvery), start=tostring(properties.maintenanceWindow.startDateTime), duration=tostring(properties.maintenanceWindow.duration), tz=tostring(properties.maintenanceWindow.timeZone), subscriptionId" $subIds })
-        $massign = @(Step 'Maintenance assignments' { Invoke-Arg "MaintenanceResources | where type =~ 'microsoft.maintenance/configurationassignments' | project machineId=tolower(tostring(properties.resourceId)), cfg=tolower(tostring(properties.maintenanceConfigurationId))" $subIds })
-        $assignedTo = @{}; foreach ($a in $massign) { if ($a.machineId) { $assignedTo[$a.machineId] = $a.cfg } }
-        $mcfgRows = @($mcfgs | ForEach-Object { $id = $_.id; [pscustomobject]@{ Schedule = $_.name; Scope = $_.scope; Recurs = $_.recur; Starts = $_.start; Duration = $_.duration; TimeZone = $_.tz; Machines = @($massign | Where-Object { $_.cfg -eq $id }).Count; Subscription = $subName["$($_.subscriptionId)"] } })
-        $noSchedule = @($arc | Where-Object { $_.status -eq 'Connected' -and -not $assignedTo.ContainsKey("$($_.id)".ToLower()) } | ForEach-Object { [pscustomobject]@{ Server = $_.name; OS = $_.os; ResourceGroup = $_.resourceGroup; Issue = 'No maintenance configuration (patch schedule) assigned'; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
-
-        # 3. Azure Backup coverage
-        $bitems = @(Step 'Backup items' { Invoke-Arg "RecoveryServicesResources | where type =~ 'microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems' | project src=tolower(tostring(properties.sourceResourceId)), item=tostring(properties.friendlyName), status=tostring(properties.lastBackupStatus), last=tostring(properties.lastBackupTime), health=tostring(properties.healthStatus), vault=tostring(split(id, '/')[8]), policy=tostring(properties.policyName), workload=tostring(properties.workloadType)" $subIds })
-        $bySrc = @{}; foreach ($b in $bitems) { if ($b.src) { $bySrc[$b.src] = $b } }
-        $backupRows = @($vms | ForEach-Object {
-                $b = $bySrc["$($_.id)".ToLower()]
-                [pscustomobject]@{ VM = $_.name; Protected = [bool]$b; LastBackup = $(if ($b -and $b.last) { try { ([datetime]$b.last).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } catch { $b.last } } else { '' }); LastStatus = $(if ($b) { $b.status } else { 'Not protected' }); Vault = $(if ($b) { $b.vault } else { '' }); Policy = $(if ($b) { $b.policy } else { '' }); Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" }
-            } | Sort-Object Protected, LastStatus, VM)
-        $otherBackup = @($bitems | Where-Object { -not $vmById.ContainsKey($_.src) } | ForEach-Object { [pscustomobject]@{ Item = $_.item; Workload = $_.workload; LastBackup = $_.last; LastStatus = $_.status; Vault = $_.vault; Policy = $_.policy } })
-        $vmUnprotected = @($backupRows | Where-Object { -not $_.Protected })
-        $backupFailed = @($backupRows | Where-Object { $_.Protected -and $_.LastStatus -notmatch 'Completed|Success' })
-
-        # 4. Reservations and savings plans
-        $resv = @(Step 'Reservations' { (Invoke-Arm '/providers/Microsoft.Capacity/reservations?api-version=2022-11-01').value })
-        $plans = @(Step 'Savings plans' { (Invoke-Arm '/providers/Microsoft.BillingBenefits/savingsPlans?api-version=2022-11-01').value })
-        $commitRows = @(@($resv | Where-Object { $_ } | ForEach-Object { $p = $_.properties; $u = @($p.utilization.aggregates | Where-Object { $_.grain -eq 7 } | Select-Object -First 1); [pscustomobject]@{ Name = $p.displayName; Kind = 'Reservation'; Resource = "$($p.reservedResourceType) $($p.skuDescription)".Trim(); Quantity = $p.quantity; Expires = $(try { ([datetime]$p.expiryDateTime).ToString('yyyy-MM-dd') } catch { '' }); DaysLeft = $(try { [int]([datetime]$p.expiryDateTime - [datetime]::UtcNow).TotalDays } catch { $null }); Utilisation7d = $(if ($u) { [math]::Round([double]$u[0].value, 1) } else { $null }); State = $p.displayProvisioningState } }) +
-            @($plans | Where-Object { $_ } | ForEach-Object { $p = $_.properties; $u = @($p.utilization.aggregates | Where-Object { $_.grain -eq 7 } | Select-Object -First 1); [pscustomobject]@{ Name = $p.displayName; Kind = 'Savings plan'; Resource = "$($p.commitment.currencyCode) $($p.commitment.amount)/$($p.commitment.grain)"; Quantity = 1; Expires = $(try { ([datetime]$p.expiryDateTime).ToString('yyyy-MM-dd') } catch { '' }); DaysLeft = $(try { [int]([datetime]$p.expiryDateTime - [datetime]::UtcNow).TotalDays } catch { $null }); Utilisation7d = $(if ($u) { [math]::Round([double]$u[0].value, 1) } else { $null }); State = $p.displayProvisioningState } }) | Sort-Object DaysLeft)
-        $commitLow = @($commitRows | Where-Object { $null -ne $_.Utilisation7d -and $_.Utilisation7d -lt 80 })
-        $commitExpiring = @($commitRows | Where-Object { $null -ne $_.DaysLeft -and $_.DaysLeft -le 60 -and $_.DaysLeft -ge 0 })
-
-        # 5. Cost trend (6 months) and month-end forecast
-        $trendRows = New-Object System.Collections.Generic.List[object]
-        $today = [datetime]::UtcNow.Date
-        $from = (Get-Date -Year $today.Year -Month $today.Month -Day 1).Date.AddMonths(-5)
-        foreach ($sid in ($subIds | Select-Object -First 25)) {
-            $sync.Status = "Azure: cost history for $($subName[$sid])..."
-            try {
-                $body = @{ type = 'ActualCost'; timeframe = 'Custom'; timePeriod = @{ from = $from.ToString('yyyy-MM-dd'); to = $today.ToString('yyyy-MM-dd') }; dataset = @{ granularity = 'Monthly'; aggregation = @{ totalCost = @{ name = 'Cost'; function = 'Sum' } } } }
-                $r = Invoke-Arm "/subscriptions/$sid/providers/Microsoft.CostManagement/query?api-version=2023-03-01" 'Post' $body
-                $cols = @($r.properties.columns | ForEach-Object { "$($_.name)" })
-                $ci = [array]::IndexOf($cols, 'Cost'); if ($ci -lt 0) { $ci = 0 }
-                $mi = [array]::IndexOf($cols, 'BillingMonth'); if ($mi -lt 0) { $mi = 1 }
-                foreach ($row in @($r.properties.rows)) {
-                    $mon = "$($row[$mi])"; $md = $null
-                    try { $md = [datetime]$mon } catch { try { $md = [datetime]::ParseExact($mon.Substring(0, 8), 'yyyyMMdd', $null) } catch { } }
-                    if ($md) { $trendRows.Add([pscustomobject]@{ Sub = $sid; Month = $md.ToString('yyyy-MM'); Cost = [math]::Round([double]$row[$ci], 2) }) }
-                }
-            }
-            catch { $errs['Cost history'] = "$($_.Exception.Message)" }
-        }
-        $months = @($trendRows | Select-Object -ExpandProperty Month -Unique | Sort-Object)
-        $costTrendRows = @($subIds | Where-Object { $sx = $_; @($trendRows | Where-Object { $_.Sub -eq $sx }).Count -or $cost.ContainsKey($sx) } | ForEach-Object {
-                $sid2 = $_
-                $o = [ordered]@{ Subscription = $subName[$sid2] }
-                foreach ($mo in $months) { $o[$mo] = [math]::Round((($trendRows | Where-Object { $_.Sub -eq $sid2 -and $_.Month -eq $mo } | Measure-Object Cost -Sum).Sum), 0) }
-                $mtd = if ($cost.ContainsKey($sid2)) { $cost[$sid2] } else { 0 }
-                $dim = [datetime]::DaysInMonth($today.Year, $today.Month)
-                $o['ForecastThisMonth'] = [math]::Round($mtd / [math]::Max(1, $today.Day) * $dim, 0)
-                [pscustomobject]$o
-            })
-        $costTrendRows = @($costTrendRows | Where-Object { $_ })
-        $monthTotals = @($months | ForEach-Object { $mo = $_; [pscustomobject]@{ Month = $mo; Cost = [math]::Round((($trendRows | Where-Object { $_.Month -eq $mo } | Measure-Object Cost -Sum).Sum), 0) } })
-        $forecastTotal = ($costTrendRows | Measure-Object ForecastThisMonth -Sum).Sum
-        $lastFull = if ($monthTotals.Count -ge 2) { $monthTotals[-2].Cost } else { $null }
-
-        # 6. Azure Policy compliance
-        $pstates = @(Step 'Policy compliance' { Invoke-Arg "PolicyResources | where type =~ 'microsoft.policyinsights/policystates' | extend s=tostring(properties.complianceState) | summarize NonCompliant=countif(s =~ 'NonCompliant'), Compliant=countif(s =~ 'Compliant'), Resources=dcount(tostring(properties.resourceId)) by assignment=tolower(tostring(properties.policyAssignmentId))" $subIds })
-        $passign = @(Step 'Policy assignments' { Invoke-Arg "PolicyResources | where type =~ 'microsoft.authorization/policyassignments' | project id=tolower(id), displayName=tostring(properties.displayName), enforcement=tostring(properties.enforcementMode), scope=tostring(properties.scope)" $subIds })
-        $pname = @{}; foreach ($a in $passign) { $pname[$a.id] = $a }
-        $policyRows = @($pstates | ForEach-Object {
-                $a = $pname[$_.assignment]
-                [pscustomobject]@{ Assignment = $(if ($a -and $a.displayName) { $a.displayName } else { ("$($_.assignment)" -split '/')[-1] }); NonCompliant = [int]$_.NonCompliant; Compliant = [int]$_.Compliant; CompliancePercent = Pct ([int]$_.Compliant) ([int]$_.Compliant + [int]$_.NonCompliant); Enforcement = $(if ($a) { $a.enforcement } else { '' }); Scope = $(if ($a) { ($a.scope -replace '^/subscriptions/([^/]+).*$', '$1') } else { '' }) }
-            } | Sort-Object NonCompliant -Descending)
-        $policyPct = if ($policyRows.Count) { Pct (($policyRows | Measure-Object Compliant -Sum).Sum) ((($policyRows | Measure-Object Compliant -Sum).Sum) + (($policyRows | Measure-Object NonCompliant -Sum).Sum)) } else { $null }
-
-        # 7. Key Vault: expiring secrets and certificates, vault protection
-        $vaults = @(Step 'Key vaults' { Invoke-Arg "Resources | where type =~ 'microsoft.keyvault/vaults' | project name, id, resourceGroup, subscriptionId, softDelete=tobool(properties.enableSoftDelete), purge=tobool(properties.enablePurgeProtection), rbac=tobool(properties.enableRbacAuthorization), publicAccess=tostring(properties.publicNetworkAccess)" $subIds })
-        $kvItems = New-Object System.Collections.Generic.List[object]
-        foreach ($v in ($vaults | Select-Object -First 40)) {
-            $sync.Status = "Azure: Key Vault $($v.name)..."
-            try {
-                $sec = Invoke-Arm "$($v.id)/secrets?api-version=2023-07-01"
-                foreach ($x in @($sec.value)) {
-                    $exp = $x.properties.attributes.exp
-                    $ed = if ($exp) { [DateTimeOffset]::FromUnixTimeSeconds([int64]$exp).UtcDateTime } else { $null }
-                    $kvItems.Add([pscustomobject]@{ Vault = $v.name; Name = $x.name; Kind = $(if ("$($x.properties.contentType)" -match 'pkcs12|pem') { 'Certificate' } else { 'Secret' }); Enabled = [bool]$x.properties.attributes.enabled; Expires = $(if ($ed) { $ed.ToString('yyyy-MM-dd') } else { 'Never' }); DaysLeft = $(if ($ed) { [int]($ed - [datetime]::UtcNow).TotalDays } else { $null }); Subscription = $subName["$($v.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($v.id)/secrets" })
-                }
-            }
-            catch { $errs['Key Vault secrets'] = "Some vaults could not be listed (needs Key Vault Reader or Reader on the vault): $($_.Exception.Message)" }
-        }
-        $kvRows = @($kvItems | Sort-Object @{ e = { if ($null -eq $_.DaysLeft) { 99999 } else { $_.DaysLeft } } })
-        $kvExpiring = @($kvRows | Where-Object { $_.Enabled -and $null -ne $_.DaysLeft -and $_.DaysLeft -le 30 })
-        $kvVaultRows = @($vaults | ForEach-Object { [pscustomobject]@{ Vault = $_.name; SoftDelete = [bool]$_.softDelete; PurgeProtection = [bool]$_.purge; RbacAuthorisation = [bool]$_.rbac; PublicNetworkAccess = $_.publicAccess; ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } } | Sort-Object PurgeProtection, Vault)
-        $kvNoPurge = @($kvVaultRows | Where-Object { -not $_.PurgeProtection })
-
-        # 8. Tag hygiene
-        $reqTags = @("$($cfg.RequiredTags)" -split '[,;]' | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
-        if (-not $reqTags.Count) { $reqTags = @('owner', 'costcentre') }
-        $tagCond = ($reqTags | ForEach-Object { "not(tk contains '`"$_`"')" }) -join ' or '
-        $untagged = @(Step 'Tag hygiene' { Invoke-Arg "Resources | where type !in~ ('microsoft.compute/disks', 'microsoft.network/networkinterfaces', 'microsoft.compute/virtualmachines/extensions', 'microsoft.hybridcompute/machines/extensions', 'microsoft.network/networkwatchers') | extend tk=tolower(tostring(bag_keys(tags))) | where $tagCond | project name, type, resourceGroup, subscriptionId, id, tk" $subIds })
-        $tagRows = @($untagged | Select-Object -First 3000 | ForEach-Object { $tk = "$($_.tk)"; [pscustomobject]@{ Resource = $_.name; Type = $_.type; Missing = (@($reqTags | Where-Object { $tk -notmatch ('"' + [regex]::Escape($_) + '"') }) -join ', '); ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"]; _Link = "https://portal.azure.com/#@/resource$($_.id)" } })
-        $tagSummary = @($tagRows | Group-Object Subscription | ForEach-Object { [pscustomobject]@{ Subscription = $_.Name; ResourcesMissingTags = $_.Count; TopTypes = (@($_.Group | Group-Object Type | Sort-Object Count -Descending | Select-Object -First 3 | ForEach-Object { "$(("$($_.Name)" -split '/')[-1]) ($($_.Count))" }) -join ', ') } } | Sort-Object ResourcesMissingTags -Descending)
-        $tagPct = if ($resCount) { [math]::Round(100 - (100.0 * $untagged.Count / [math]::Max(1, $resCount)), 1) } else { $null }
-
-        # 9. Public exposure: VMs with public IPs and NSG rules open to the internet
-        $nics = @(Step 'Public IP NICs' { Invoke-Arg "Resources | where type =~ 'microsoft.network/networkinterfaces' | mv-expand ipc=properties.ipConfigurations | where isnotempty(ipc.properties.publicIPAddress.id) | project nic=name, vmId=tolower(tostring(properties.virtualMachine.id)), pipId=tolower(tostring(ipc.properties.publicIPAddress.id)), nsgId=tolower(tostring(properties.networkSecurityGroup.id)), subscriptionId" $subIds })
-        $openRules = @(Step 'Open NSG rules' { Invoke-Arg "Resources | where type =~ 'microsoft.network/networksecuritygroups' | mv-expand r=properties.securityRules | where tostring(r.properties.direction) =~ 'Inbound' and tostring(r.properties.access) =~ 'Allow' and (tostring(r.properties.sourceAddressPrefix) in ('*', 'Internet', '0.0.0.0/0', 'Any')) | project nsg=name, nsgId=tolower(id), rule=tostring(r.name), port=tostring(r.properties.destinationPortRange), ports=tostring(r.properties.destinationPortRanges), priority=toint(r.properties.priority), subscriptionId, resourceGroup" $subIds })
-        $mgmtPorts = @(22, 3389, 5985, 5986, 1433, 3306, 445)
-        function Test-PortRisk { param([string]$Spec)
-            $hits = New-Object System.Collections.Generic.List[string]
-            foreach ($part in ($Spec -replace '[\[\]"]', '' -split ',')) {
-                $p = $part.Trim(); if (-not $p) { continue }
-                if ($p -eq '*') { return 'All ports' }
-                if ($p -match '^(\d+)-(\d+)$') { foreach ($mp in $mgmtPorts) { if ($mp -ge [int]$Matches[1] -and $mp -le [int]$Matches[2]) { $hits.Add("$mp") } } }
-                elseif ($p -match '^\d+$' -and $mgmtPorts -contains [int]$p) { $hits.Add($p) }
-            }
-            ($hits | Select-Object -Unique) -join ', '
-        }
-        $exposureRows = @($openRules | ForEach-Object {
-                $risk = Test-PortRisk "$($_.port),$($_.ports)"
-                if ($risk) {
-                    $nsgId = $_.nsgId
-                    $vmsOn = @($nics | Where-Object { $_.nsgId -eq $nsgId -and $_.vmId } | ForEach-Object { NameOf $_.vmId })
-                    [pscustomobject]@{ NSG = $_.nsg; Rule = $_.rule; Priority = $_.priority; Ports = (@($_.port, ($_.ports -replace '[\[\]"]', '')) | Where-Object { $_ }) -join ','; ExposedManagement = $risk; VMsWithPublicIP = ($vmsOn -join ', '); ResourceGroup = $_.resourceGroup; Subscription = $subName["$($_.subscriptionId)"] }
-                }
-            } | Sort-Object @{ e = { -not $_.VMsWithPublicIP } }, NSG)
-        $pipVmRows = @($nics | Where-Object { $_.vmId } | ForEach-Object { [pscustomobject]@{ VM = (NameOf $_.vmId); NIC = $_.nic; PublicIp = ("$($_.pipId)" -split '/')[-1]; NSG = $(if ($_.nsgId) { ("$($_.nsgId)" -split '/')[-1] } else { '(none on NIC)' }); Subscription = $subName["$($_.subscriptionId)"] } })
-        $exposedVms = @($exposureRows | Where-Object { $_.VMsWithPublicIP })
-
-        # 10. Arc SQL Server lifecycle and licensing
-        $SqlEnd = [ordered]@{ '2008' = '2019-07-09'; '2012' = '2022-07-12'; '2014' = '2024-07-09'; '2016' = '2026-07-14'; '2017' = '2027-10-12'; '2019' = '2030-01-08'; '2022' = '2033-01-11'; '2025' = '2036-01-06' }
-        foreach ($r in $sqlRows) {
-            $yr = if ("$($r.Version)" -match '(20\d\d)') { $Matches[1] } else { '' }
-            $end = if ($yr -and $SqlEnd.Contains($yr)) { [datetime]$SqlEnd[$yr] } else { $null }
-            $sup = if (-not $end) { 'Unknown' } elseif ($end -lt [datetime]::UtcNow) { "Out of support since $($end.ToString('d MMM yyyy'))" } else { "Supported until $($end.ToString('d MMM yyyy'))" }
-            $lic = switch -Regex ("$($r.License)") { '^PAYG$' { 'Pay-as-you-go via Azure' } '^Paid$' { 'Software Assurance / subscription' } 'LicenseOnly' { 'Licence only (no SA)' } default { "$($r.License)" } }
-            $r | Add-Member -NotePropertyName Support -NotePropertyValue $sup -Force
-            $r | Add-Member -NotePropertyName LicenceType -NotePropertyValue $lic -Force
-        }
-        $sqlOld = @($sqlRows | Where-Object { $_.Support -like 'Out of support*' })
-
-        # ---- tiles, sections, findings -------------------------------------------------------------------
-        $tiles = @($tiles) + @(
-            (Tile 'Forecast this month' $(if ($costTrendRows.Count) { '{0} {1:N0}' -f $costCurrency, $forecastTotal } else { 'n/a' }) $(if ($lastFull) { 'last month {0:N0}' -f $lastFull } else { 'straight-line from month to date' }) $(if (-not $costTrendRows.Count) { 'na' } elseif ($lastFull -and $forecastTotal -gt $lastFull * 1.15) { 'warn' } else { 'info' }))
-            (Tile 'Backup coverage' $(if ($vms.Count) { "$(Pct ($vms.Count - $vmUnprotected.Count) $vms.Count)%" } else { 'n/a' }) "$($vmUnprotected.Count) VM(s) unprotected, $($backupFailed.Count) failing" $(if (-not $vms.Count) { 'na' } elseif ($vmUnprotected.Count -or $backupFailed.Count) { 'warn' } else { 'good' }))
-            (Tile 'Reservations and plans' $commitRows.Count "$($commitLow.Count) under 80% used, $($commitExpiring.Count) expiring" $(if ($commitLow.Count -or $commitExpiring.Count) { 'warn' } else { 'info' }))
-            (Tile 'Policy compliance' $(if ($null -ne $policyPct) { "$policyPct%" } else { 'n/a' }) "$($policyRows.Count) assignment(s)" $(if ($null -eq $policyPct) { 'na' } elseif ($policyPct -ge 90) { 'good' } elseif ($policyPct -ge 70) { 'warn' } else { 'bad' }))
-            (Tile 'Key Vault expiring' $kvExpiring.Count "secrets/certificates within 30 days, $($kvNoPurge.Count) vault(s) without purge protection" $(if ($kvExpiring.Count) { 'bad' } elseif ($kvNoPurge.Count) { 'warn' } else { 'good' }))
-            (Tile 'Tag coverage' $(if ($null -ne $tagPct) { "$tagPct%" } else { 'n/a' }) "required: $($reqTags -join ', ')" $(if ($null -eq $tagPct) { 'na' } elseif ($tagPct -ge 90) { 'good' } elseif ($tagPct -ge 60) { 'warn' } else { 'bad' }))
-            (Tile 'Internet-exposed management' $exposureRows.Count "$($exposedVms.Count) rule(s) on VMs with public IPs" $(if ($exposedVms.Count) { 'bad' } elseif ($exposureRows.Count) { 'warn' } else { 'good' }))
-        )
-        $sections = @($sections) + @(
-            (Sec 'AzCostTrend' 'Cost by month and forecast' $costTrendRows 'Actual cost per month (Cost Management). Forecast is a straight line from month-to-date spend.' 'Cost history')
-            (Sec 'AzCostMonths' 'Total cost by month' $monthTotals '' 'Cost history')
-            (Sec 'AzExposure' 'NSG rules open to the internet on management ports' $exposureRows 'Inbound Allow rules from Any/Internet on SSH, RDP, WinRM, SMB or database ports. Use Azure Bastion or just-in-time access instead.' 'Open NSG rules')
-            (Sec 'AzPublicVms' 'VMs with public IP addresses' $pipVmRows '' 'Public IP NICs')
-            (Sec 'AzBackup' 'Azure Backup coverage (VMs)' $backupRows '' 'Backup items')
-            (Sec 'AzBackupOther' 'Other protected items' $otherBackup 'SQL in VM, file shares and other workloads in Recovery Services vaults.' 'Backup items')
-            (Sec 'AzCommitments' 'Reservations and savings plans' $commitRows 'Utilisation is the 7-day average. Below 80% means you are paying for capacity you do not use.' 'Reservations')
-            (Sec 'AzPolicy' 'Azure Policy compliance by assignment' $policyRows '' 'Policy compliance')
-            (Sec 'AzKeyVaultItems' 'Key Vault secrets and certificates by expiry' $kvRows 'Metadata only - AEV never reads secret values.' 'Key Vault secrets')
-            (Sec 'AzKeyVaults' 'Key vaults' $kvVaultRows '' 'Key vaults')
-            (Sec 'AzTagSummary' 'Missing required tags by subscription' $tagSummary "Required tags: $($reqTags -join ', ') (change in Settings)." 'Tag hygiene')
-            (Sec 'AzUntagged' 'Resources missing required tags' $tagRows '' 'Tag hygiene')
-        )
-        $srvTiles = @($srvTiles) + @(
-            (Tile 'Patch runs (30d)' $patchRunRows.Count "$($patchFailing.Count) server(s) with a failed last run" $(if ($patchFailing.Count) { 'warn' } else { 'info' }))
-            (Tile 'No patch schedule' $noSchedule.Count 'connected servers without a maintenance configuration' $(if ($noSchedule.Count) { 'warn' } else { 'good' }))
-            (Tile 'SQL out of support' $sqlOld.Count "of $($sqlRows.Count) SQL Server instance(s)" $(if ($sqlOld.Count) { 'bad' } else { 'good' }))
-        )
-        $srvSections = @($srvSections) + @(
-            (Sec 'ArcPatchSummary' 'Patch history by server (30 days)' $patchSummary 'From Azure Update Manager installation results.' 'Patch history')
-            (Sec 'ArcPatchRuns' 'Patch installation runs' $patchRunRows '' 'Patch history')
-            (Sec 'ArcPatchNever' 'Connected servers with no update installs in 30 days' $patchNever '' 'Patch history')
-            (Sec 'ArcSchedules' 'Maintenance configurations (patch schedules)' $mcfgRows '' 'Maintenance configurations')
-            (Sec 'ArcNoSchedule' 'Servers without a patch schedule' $noSchedule '' 'Maintenance assignments')
-        )
-        if ($exposedVms.Count) { AddF 'High' "$($exposedVms.Count) NSG rule(s) expose management ports to the internet on VMs with public IPs" (($exposedVms | Select-Object -First 6 | ForEach-Object { "$($_.NSG)/$($_.Rule) ($($_.ExposedManagement))" }) -join '; ') 'RDP and SSH open to the internet are scanned constantly and are one of the most common ways into a network.' 'Remove the rules and use Azure Bastion, just-in-time VM access or a VPN.' 'Azure Bastion just-in-time VM access' 'Get-AzNetworkSecurityGroup | Get-AzNetworkSecurityRuleConfig | Where-Object { $_.Direction -eq "Inbound" -and $_.SourceAddressPrefix -in "*","Internet" }' }
-        if ($vmUnprotected.Count) { AddF 'Medium' "$($vmUnprotected.Count) Azure VM(s) have no Azure Backup" (($vmUnprotected | Select-Object -First 8 | ForEach-Object { $_.VM }) -join ', ') 'Without backup, ransomware, accidental deletion or a bad update can mean permanent data loss.' 'Enable Azure Backup with a policy that matches your retention needs, or confirm another backup product covers them.' 'Azure Backup enable VM backup' '' }
-        if ($backupFailed.Count) { AddF 'Medium' "$($backupFailed.Count) VM backup(s) did not complete last time" (($backupFailed | Select-Object -First 8 | ForEach-Object { "$($_.VM) ($($_.LastStatus))" }) -join ', ') 'A backup that fails silently is the same as no backup when you need it.' 'Open the backup item in the Recovery Services vault and check the job error.' 'Azure Backup troubleshoot VM backup failures' '' }
-        if ($kvExpiring.Count) { AddF 'High' "$($kvExpiring.Count) Key Vault secret(s) or certificate(s) expire within 30 days" (($kvExpiring | Select-Object -First 8 | ForEach-Object { "$($_.Vault)/$($_.Name) ($($_.DaysLeft)d)" }) -join ', ') 'Expired secrets and certificates cause outages for the apps that depend on them.' 'Rotate them now and set up Key Vault expiry notifications via Event Grid.' 'Key Vault secret expiry notification Event Grid' '' }
-        if ($kvNoPurge.Count) { AddF 'Low' "$($kvNoPurge.Count) key vault(s) have purge protection off" '' 'Without purge protection a deleted vault or secret can be permanently destroyed straight away, by mistake or by an attacker.' 'Turn on purge protection (it cannot be turned off again).' 'Key Vault purge protection' '' }
-        if ($commitLow.Count) { AddF 'Medium' "$($commitLow.Count) reservation(s) or savings plan(s) are under 80% used" (($commitLow | ForEach-Object { "$($_.Name) ($($_.Utilisation7d)%)" }) -join ', ') 'Unused reserved capacity is money spent for nothing.' 'Exchange the reservation for a better-fitting size, or change its scope to shared.' 'Azure reservation exchange' '' }
-        if ($commitExpiring.Count) { AddF 'Low' "$($commitExpiring.Count) reservation(s) or savings plan(s) expire within 60 days" (($commitExpiring | ForEach-Object { "$($_.Name) ($($_.Expires))" }) -join ', ') 'When a reservation lapses the resources fall back to pay-as-you-go pricing.' 'Renew or turn on auto-renew if you still need the capacity.' 'Azure reservation renew' '' }
-        if ($null -ne $policyPct -and $policyPct -lt 80) { AddF 'Medium' "Azure Policy compliance is $policyPct%" (($policyRows | Select-Object -First 4 | ForEach-Object { "$($_.Assignment) ($($_.NonCompliant))" }) -join '; ') 'Non-compliant resources break the guardrails you set for security and cost.' 'Start with the assignments that have the most non-compliant resources, and use remediation tasks where available.' 'Azure Policy remediation' '' }
-        if ($null -ne $tagPct -and $tagPct -lt 70) { AddF 'Low' "$($untagged.Count) Azure resource(s) are missing required tags" "Required: $($reqTags -join ', ')" 'Without owner and cost-centre tags nobody can say who a resource belongs to or who pays for it.' 'Add an Azure Policy that requires or inherits the tags, then backfill.' 'Azure Policy require tag inherit tag' '' }
-        if ($lastFull -and $forecastTotal -gt $lastFull * 1.15) { AddF 'Low' "Azure spend is forecast to be $([math]::Round(100.0 * ($forecastTotal - $lastFull) / $lastFull))% higher than last month" ('Forecast {0:N0} vs {1:N0}' -f $forecastTotal, $lastFull) 'A sudden rise usually means something new was deployed, scaled up or left running.' 'Use Cost analysis grouped by resource to find what changed, and set a budget alert.' 'Azure Cost Management budgets' '' }
-        if ($sqlOld.Count) { AddF 'High' "$($sqlOld.Count) SQL Server instance(s) are out of support" (($sqlOld | Select-Object -First 8 | ForEach-Object { "$($_.Instance) ($($_.Version))" }) -join ', ') 'Out-of-support SQL Server gets no security updates.' 'Upgrade, or enrol in Extended Security Updates through Azure Arc.' 'SQL Server extended security updates Azure Arc' '' 'Servers' }
-        if ($noSchedule.Count -ge 3) { AddF 'Low' "$($noSchedule.Count) connected server(s) have no patch schedule" '' 'Without a maintenance configuration, servers are only patched if someone remembers to.' 'Create a maintenance configuration in Azure Update Manager and assign the servers, or use dynamic scopes.' 'Azure Update Manager schedule patching maintenance configuration' '' 'Servers' }
-        $sync.Charts = [pscustomobject]@{ CostMonths = $monthTotals }
-
-        $sync.Result = [pscustomobject]@{
-            Pages    = @(
-                [pscustomobject]@{ Name = 'Azure'; Subtitle = "Subscriptions, resources, cost and recommendations - $($subs.Count) subscription(s)"; Tiles = $tiles; Sections = $sections }
-                [pscustomobject]@{ Name = 'Servers'; Subtitle = "Azure Arc-enabled servers - $($serverRows.Count) server(s) across $($subs.Count) subscription(s)"; Tiles = $srvTiles; Sections = $srvSections; Charts = $srvCharts }
-            )
-            Findings = $f.ToArray()
-            Errors   = $errs
-        }
-    }
-    catch { $sync.Fatal = "$($_.Exception.Message)" }
-    finally { $sync.Done = $true }
-}
 
 
 # Azure sign-in runs in a separate PowerShell process. Az.Accounts and Microsoft.Graph.Authentication
@@ -9133,34 +9299,7 @@ $script:AzureTimer.Add_Tick({
         }
     })
 
-function Merge-AzureIntoModel {
-    $m = $script:Model
-    if (-not $m) { return }
-    $pages = @($m.Pages | Where-Object { $_.Name -notin 'Azure', 'Servers' })
-    $azPages = if ($script:AzureResult) { @($script:AzureResult.Pages) } else {
-        @(
-            [pscustomobject]@{ Name = 'Azure'; Subtitle = 'Subscriptions, resources, cost and recommendations'; Tiles = @(); Sections = @(); NeedsConnect = $true }
-            [pscustomobject]@{ Name = 'Servers'; Subtitle = 'Azure Arc-enabled servers: connection, patching, ESU, monitoring and Defender'; Tiles = @(); Sections = @(); NeedsConnect = $true }
-        )
-    }
-    $names = @($pages | ForEach-Object { $_.Name })
-    $idx = [array]::IndexOf($names, 'Changes')
-    if ($idx -le 0) { $m.Pages = @($pages) + $azPages }
-    else { $m.Pages = @($pages | Select-Object -First $idx) + $azPages + @($pages | Select-Object -Skip $idx) }
-
-    $ov = $m.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
-    $hc = $ov.Sections | Where-Object { $_.Key -eq 'HealthChecks' } | Select-Object -First 1
-    if ($hc) {
-        $rows = @($hc.Rows | Where-Object { $_.Area -notin 'Azure', 'Servers' -and $_.Finding -ne 'No issues found by the automated checks' })
-        if ($script:AzureResult) { $rows += @($script:AzureResult.Findings) }
-        if (-not $rows.Count) { $rows = @($hc.Rows | Where-Object { $_.Area -notin 'Azure', 'Servers' }) }
-        $hc.Rows = @($rows | Sort-Object _Order, Area)
-        $hi = @($hc.Rows | Where-Object { $_.Severity -eq 'High' }).Count
-        $md = @($hc.Rows | Where-Object { $_.Severity -eq 'Medium' }).Count
-        $lo = @($hc.Rows | Where-Object { $_.Severity -eq 'Low' }).Count
-        $m.Health = [pscustomobject]@{ Score = [math]::Max(0, 100 - 10 * $hi - 3 * $md - $lo); High = $hi; Medium = $md; Low = $lo }
-    }
-}
+function Merge-AzureIntoModel { Merge-AevAzure $script:Model $script:AzureResult }
 
 function New-AzureConnectPage {
     param($Page)
@@ -11922,8 +12061,10 @@ function Send-AevUi {
 }
 function Send-AevUiModel {
     if (-not $script:Model -or -not $script:V2Core) { return }
-    $data = ConvertTo-AevExportObject $script:Model
-    $data['demo'] = [bool]$script:DemoMode
+    $data = Get-AevUiPayload $script:Model -Demo:([bool]$script:DemoMode)
+    $data['portfolio'] = @(try { @(Get-PortfolioTenants) | ForEach-Object { [ordered]@{ name = "$($_.Name)"; tenantId = "$($_.TenantId)"; current = [bool]$_.Current; taken = $(if ($_.Taken) { ([datetime]$_.Taken).ToUniversalTime().ToString('o') } else { $null }); metrics = (ConvertTo-AevExportValue $_.Metrics); series = @($_.Series) } } } catch { })
+    $data['schedules'] = @(try { @(Get-ScheduledTask -TaskPath '\AEV\' -ErrorAction Stop) | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = "$($_.TaskName)"; state = "$($_.State)"; next = $(if ($i.NextRunTime) { $i.NextRunTime.ToString('o') } else { $null }); last = $(if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $i.LastRunTime.ToString('o') } else { $null }); result = $i.LastTaskResult; command = "$($_.Actions[0].Arguments)" } } } catch { })
+    $data['azureBusy'] = [bool]$script:AzureBusy
     $script:V2Core.PostWebMessageAsJson('{"type":"model","data":' + ($data | ConvertTo-Json -Depth 12 -Compress) + '}')
 }
 function Stop-AevV2Collection {
@@ -11955,7 +12096,7 @@ function Start-AevV2Collection {
                 try {
                     $s = $script:Sync; if (-not $s) { $script:V2Timer.Stop(); return }
                     $pct = [int][math]::Min(100, 100.0 * $s.Step / [math]::Max(1, $s.Total))
-                    Send-AevUi @{ type = 'progress'; text = "$($s.Status)"; pct = $pct }
+                    $sig = "$($s.Status)|$pct"; if ($sig -ne $script:V2LastProgress) { $script:V2LastProgress = $sig; Send-AevUi @{ type = 'progress'; text = "$($s.Status)"; pct = $pct } }
                     if (-not $s.Done) { return }
                     $script:V2Timer.Stop()
                     try { $script:Job.PS.EndInvoke($script:Job.Handle) | Out-Null } catch { }
@@ -11963,7 +12104,12 @@ function Start-AevV2Collection {
                     $script:Job = $null
                     if ($s.Fatal) { Send-AevUi @{ type = 'welcome'; error = "AEV could not read the estate: $($s.Fatal)" }; return }
                     $script:Model = $s.Model
+                    try { Update-RiskAcceptance $script:Model } catch { }
+                    if ($script:AzureResult -and -not $script:DemoMode) { try { Merge-AzureIntoModel } catch { } }
                     Send-AevUiModel
+                    # Azure follows on its own: the demo estate straight away, a real one if the user connected before
+                    if ($script:DemoMode) { $script:AzureResult = $null; try { Start-AzureCollection -Token 'demo' -Demo } catch { Write-AevLog "Demo Azure: $($_.Exception.Message)" } }
+                    elseif ($script:Settings.AzureAutoConnect -and -not $script:AzureResult) { try { if (Get-Module -ListAvailable -Name Az.Accounts) { Start-AzTokenProcess } } catch { } }
                 }
                 catch { Write-AevLog "V2 timer: $($_.Exception.Message)"; $script:V2Timer.Stop() }
             })
@@ -12012,6 +12158,7 @@ function Invoke-AevUiMessage {
     $m = $Json | ConvertFrom-Json
     switch ("$($m.type)") {
         'ready' {
+            Set-AevV2Chrome "$($m.theme)"
             if ($script:Model) { Send-AevUiModel }
             elseif ($Demo) { Start-AevV2Collection -Demo }
             elseif (Get-MgContext) { Start-AevV2Collection }
@@ -12023,7 +12170,7 @@ function Invoke-AevUiMessage {
         'refresh' { if ($script:DemoMode) { Start-AevV2Collection -Demo } elseif (Get-MgContext) { Start-AevV2Collection } else { Send-AevUi @{ type = 'welcome' } } }
         'window' {
             switch ("$($m.action)") {
-                'drag' { try { $script:V2Win.DragMove() } catch { } }
+                'drag' { try { [AevDrag]::Begin([Windows.Interop.WindowInteropHelper]::new($script:V2Win).Handle) } catch { try { $script:V2Win.DragMove() } catch { } } }
                 'min' { $script:V2Win.WindowState = 'Minimized' }
                 'max' { $script:V2Win.WindowState = $(if ($script:V2Win.WindowState -eq 'Maximized') { 'Normal' } else { 'Maximized' }) }
                 'close' { $script:V2Win.Close() }
@@ -12054,20 +12201,55 @@ function Invoke-AevUiMessage {
             if ($dlg.ShowDialog($script:V2Win)) { [IO.File]::WriteAllText($dlg.FileName, "$($m.text)", [Text.UTF8Encoding]::new($true)); Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" } }
         }
         'saveState' { try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; ($m.state | ConvertTo-Json -Depth 8) | Set-Content -Path (Join-Path $SettingsDir 'v2-state.json') -Encoding UTF8 } catch { } }
-        'theme' { }
+        'theme' { Set-AevV2Chrome "$($m.theme)"; $script:Settings.Theme = $(if ("$($m.theme)" -eq 'dark') { 'Dark' } else { 'Light' }); try { Save-AevSettings } catch { } }
         'tvMode' { $script:V2Win.WindowState = 'Maximized'; Send-AevUi @{ type = 'toast'; text = 'TV mode: press F11 or Esc to leave' } }
         'addTenant' { $Window = $script:V2Win; try { Show-OtherTenantDialog } catch { Write-AevLog "addTenant: $($_.Exception.Message)" } }
         'scheduleWizard' { $Window = $script:V2Win; try { Show-ScheduleDialog } catch { Write-AevLog "schedule: $($_.Exception.Message)" } }
         'classic' { $script:V2Failed = $true; $script:V2Win.Close() }
+        'connectAzure' { $Window = $script:V2Win; Invoke-AzureConnect }
+        'setAction' {
+            $key = "$($m.key)"; if (-not $key) { return }
+            if ($m.action) { $script:Settings.Actions[$key] = @{ Owner = "$($m.action.Owner)"; Due = "$($m.action.Due)"; Status = "$($m.action.Status)"; Ticket = "$($m.action.Ticket)"; Notes = "$($m.action.Notes)"; Finding = "$($m.action.Finding)"; Updated = (Get-Date).ToString('yyyy-MM-dd HH:mm') } }
+            else { $script:Settings.Actions.Remove($key) }
+            Save-AevSettings
+        }
+        'setRisk' {
+            $key = "$($m.key)"; if (-not $key) { return }
+            if ($m.risk) { $script:Settings.Risk[$key] = @{ Reason = "$($m.risk.Reason)"; Until = "$($m.risk.Until)"; By = "$env:USERNAME"; On = (Get-Date).ToString('yyyy-MM-dd'); Finding = "$($m.risk.Finding)" } }
+            else { $script:Settings.Risk.Remove($key) }
+            Save-AevSettings
+            if ($script:Model) { Update-RiskAcceptance $script:Model; Send-AevUiModel }
+        }
+        'setSettings' {
+            $v = $m.values
+            foreach ($k in 'InactiveDays', 'StaleDeviceDays', 'CredentialExpiryDays') { if ($null -ne $v.$k -and [int]$v.$k -gt 0) { $script:Settings[$k] = [int]$v.$k } }
+            foreach ($k in 'Currency', 'BreakGlass', 'RequiredTags', 'TicketUrl', 'TenantId', 'ClientId') { if ($null -ne $v.$k) { $script:Settings[$k] = "$($v.$k)".Trim() } }
+            if ($null -ne $v.BrandCompany) { $script:Settings.Brand.Company = "$($v.BrandCompany)".Trim() }
+            if ($null -ne $v.BrandColour) { $script:Settings.Brand.Colour = "$($v.BrandColour)".Trim() }
+            if ($v.Notify) { foreach ($p in $v.Notify.PSObject.Properties) { $script:Settings.Notify[$p.Name] = $p.Value } }
+            if ($v.Webhooks) { foreach ($p in $v.Webhooks.PSObject.Properties) { if ("$($p.Value)") { $script:Settings.Webhooks[$p.Name] = "$($p.Value)".Trim() } } }
+            Save-AevSettings
+            Send-AevUi @{ type = 'toast'; text = 'Settings saved. Thresholds apply at the next refresh.' }
+        }
+        'customChecks' { try { New-Item -ItemType Directory -Path $PluginDir -Force | Out-Null; Start-Process explorer.exe $PluginDir } catch { } }
+        'openLog' { try { Start-Process notepad.exe (Join-Path $env:LOCALAPPDATA 'AEV\aev.log') } catch { } }
+        'setupScript' { try { Start-Process 'https://github.com/cloudwithusamah/AEV/blob/main/docs/PERMISSIONS.md#use-your-own-app-registration' } catch { } }
         default { Write-AevLog "Unknown UI message: $($m.type)" }
     }
+}
+# The window behind the page: its colour shows in the resize border, so it follows the theme
+function Set-AevV2Chrome {
+    param([string]$Theme)
+    if (-not $script:V2Win) { return }
+    $hex = if ($Theme -eq 'dark') { '#0C0D10' } else { '#E9EBEF' }
+    $script:V2Win.Background = [Windows.Media.BrushConverter]::new().ConvertFromString($hex)
+    try { $c = [System.Drawing.ColorTranslator]::FromHtml($hex); $script:V2View.DefaultBackgroundColor = $c } catch { }
 }
 function Show-AevV2Shell {
     Add-Type -AssemblyName System.Drawing
     $win = [Windows.Window]::new()
     $win.Title = "$AppName - $AppFullName"; $win.Width = 1480; $win.Height = 940; $win.MinWidth = 1024; $win.MinHeight = 640
     $win.WindowStartupLocation = 'CenterScreen'
-    $win.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#EEF1F5')
     try { $win.Icon = $Window.Icon } catch { }
     $chrome = [System.Windows.Shell.WindowChrome]::new()
     $chrome.CaptionHeight = 0; $chrome.ResizeBorderThickness = [Windows.Thickness]::new(6); $chrome.GlassFrameThickness = [Windows.Thickness]::new(0); $chrome.UseAeroCaptionButtons = $false; $chrome.CornerRadius = [Windows.CornerRadius]::new(8)
@@ -12076,9 +12258,13 @@ function Show-AevV2Shell {
     $cp = [Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties]::new()
     $cp.UserDataFolder = Join-Path $env:LOCALAPPDATA 'AEV\WebView2'
     $wv.CreationProperties = $cp
-    $wv.DefaultBackgroundColor = [System.Drawing.Color]::FromArgb(255, 238, 241, 245)
+    # WebView2 is a child window and would swallow the resize border, so it sits just inside it.
+    # Maximised, a chrome-less window hangs over the screen edge by the same border, so the inset makes up for it.
+    $wv.Margin = [Windows.Thickness]::new(6)
+    $win.Add_StateChanged({ $script:V2View.Margin = $(if ($script:V2Win.WindowState -eq 'Maximized') { [Windows.SystemParameters]::WindowResizeBorderThickness } else { [Windows.Thickness]::new(6) }) })
     $win.Content = $wv
     $script:V2Win = $win; $script:V2View = $wv; $script:V2Core = $null
+    Set-AevV2Chrome $(if ("$($script:Settings.Theme)" -eq 'Dark') { 'dark' } else { 'light' })
     $wv.Add_CoreWebView2InitializationCompleted({
             param($snd, $e)
             if (-not $e.IsSuccess) { Write-AevLog "WebView2 start failed: $($e.InitializationException.Message)"; $script:V2Failed = $true; $script:V2Win.Close(); return }
@@ -12097,8 +12283,18 @@ function Show-AevV2Shell {
 }
 
 if (-not $ClassicUI -and -not $SelfTest -and (Test-AevV2)) {
+    # The classic helpers (Azure, exports, dialogs) report through these; while the 2.0 window is up they go to the page.
+    $script:ClassicFns = @{}
+    foreach ($fn in 'Show-Toast', 'Show-Error', 'Show-Model') { $script:ClassicFns[$fn] = (Get-Item "function:$fn" -ErrorAction SilentlyContinue).ScriptBlock }
+    $script:V2Mode = $true
+    function Show-Toast { param($Text, $Kind, $Action, $Arg) Send-AevUi @{ type = 'toast'; text = "$Text" } }
+    function Show-Error { param($Err) $msg = if ($Err -is [System.Management.Automation.ErrorRecord]) { $Err.Exception.Message } else { "$Err" }; Write-AevLog $msg; Send-AevUi @{ type = 'error'; text = $msg } }
+    function Show-Model { param($Model) Send-AevUiModel }
     Show-AevV2Shell
     if (-not $script:V2Failed) { return }
+    # fall back to the classic interface with its own helpers
+    $script:V2Mode = $false
+    foreach ($fn in $script:ClassicFns.Keys) { if ($script:ClassicFns[$fn]) { Set-Item -Path "function:script:$fn" -Value $script:ClassicFns[$fn] } }
 }
 
 # ---------------------------------------------------------------------------------------------

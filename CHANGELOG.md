@@ -5,23 +5,31 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 ## [2.0.0] - 2027-01-15 (unreleased)
 
 ### Added
-- **A new interface.** Fix, Explore and Track replace the flat list of 19 pages. Drawn with HTML in Microsoft Edge WebView2 inside the same app; `-ClassicUI` (or a missing WebView2 runtime) opens the 1.x interface.
-  - **Today**: health score, what to fix next, what expires in the next 45 days, what changed, money and Copilot readiness.
-  - **Fix list**: every finding with owner, due date, status, accepted risk, why it matters, how to fix it, PowerShell and framework tags.
-  - **360° pages** for every user, device, app and group, with the Conditional Access policies that apply to each person.
-  - **Changes** with a time slider across snapshots, **Frameworks**, **Reports**, **Permissions** and a command palette (Ctrl+K) that searches everything.
-- **Toolbox**: 35 azureblog.co.uk tools running offline. The Conditional Access matrix, secret expiry checker, dynamic group tester, SKU lookup, email security check and change request writer open pre-filled with the tenant's data.
+- **A new interface.** Overview, Explore, Track and Manage replace the flat list of 19 pages. Drawn with HTML in Microsoft Edge WebView2 inside the same app, in light and dark; `-ClassicUI` (or a missing WebView2 runtime) opens the 1.x interface.
+  - **Today**: the health score, an estate map that scores each area on its own open issues, what to fix next, an expiry runway for the next 60 days, and what changed since the last refresh.
+  - **Fix list**: every finding with why it matters, how to fix it, PowerShell, an owner, a due date, a status, a ticket number and framework tags. Accepting a risk needs a reason and a review date. Shared with the classic interface, so both show the same progress.
+  - **Insights**: attack paths built from what was collected, Conditional Access What If for any person and sign-in, Conditional Access gaps, sign-in patterns and Secure Score.
+  - **360° pages** for every person, device, app and group, saying what stands out and which Conditional Access policies apply.
+  - **Changes**, **Frameworks**, **Reports** (including scheduled reports), **Tenants**, **Permissions**, **Settings**, a notification panel and a command palette (Ctrl+K) that searches everything.
+- **Toolbox**: 35 azureblog.co.uk tools running offline. The Conditional Access matrix, secret expiry checker, dynamic group tester, SKU lookup, email security check and change request writer open pre-filled with the tenant's data; the change request writer can start from any finding.
 - **Apple push certificate, ABM and VPP token expiry**, with findings when they expire or are within 30 days.
 - **Licence renewal calendar** from directory subscriptions: renewals, trials ending, grace and suspended.
 - **SPF, DKIM and DMARC** for every email domain, looked up with the PC's own DNS resolver.
 - **Oversharing report**: Anyone and organisation-wide links on the first 50 sites, by site, with sensitive sites flagged. Needs `Sites.Read.All`.
 - **Unused admin rights and dormant apps**: roles held by people who have not signed in for 90 days, eligible roles never activated, standing access to top-tier roles, and powerful apps with no sign-ins.
 - **Copilot readiness score** from oversharing, sharing settings, sensitivity labels, stale accounts, licence targeting and guest access.
-- **Frameworks**: checks mapped to Cyber Essentials, CISA SCuBA and Microsoft Zero Trust as well as CIS, with a Cyber Essentials evidence pack.
+- **Frameworks**: checks mapped to Cyber Essentials, CISA SCuBA and Microsoft Zero Trust as well as CIS, with a Cyber Essentials evidence pack. Azure results update the Cyber Essentials firewall check and the Zero Trust infrastructure pillar once Azure is connected.
+- Guidance (why, how and PowerShell) for nine more findings, so every finding now explains itself.
 - JSON export schema 2 adds findings with guidance, snapshot history and the Conditional Access model.
 
+### Changed
+- **The health score is on a curve.** It is 100 with nothing to fix and falls more slowly as issues pile up, so a busy tenant still moves when something is fixed instead of sitting at 0.
+
 ### Fixed
+- The health score could drop to 0 after Azure was added, because the merge used the old straight-line formula.
+- The latest snapshot, the change list and the Health checks tile now include Azure findings once Azure has been read.
 - App registration audience showed as "Azure ADMy Org"; it now reads Single tenant, Multitenant and so on.
+- Demo: Azure cost and Key Vault data were empty because one demo route matched every subscription call.
 
 ## [1.4.9] - 2026-12-20
 

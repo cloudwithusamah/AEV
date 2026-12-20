@@ -12,15 +12,17 @@
   <header class="titlebar" id="titlebar">
     <div class="brand">
       <div class="logo" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="M3 12.5 8 3l5 9.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.2 9.2h5.6" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg></div>
-      <div class="name">AEV<span>Azure Estate Viewer</span></div>
+      <span class="name">AEV</span><span class="ver" id="ver">2.0</span>
     </div>
     <div class="search" id="searchBox" role="button" tabindex="0" aria-label="Search everything (Ctrl+K)">
-      <span data-icon="search"></span><span>Search people, devices, apps, policies and commands</span><span class="kbd">Ctrl K</span>
+      <span data-icon="search" data-size="16"></span><span>Search people, devices, apps, policies and commands</span><span class="kbd">Ctrl K</span>
     </div>
     <div class="title-actions">
-      <div class="tenant-pill" id="tenantPill" title="Switch tenant" style="visibility:hidden"><div class="av" id="tenantAv">HG</div><div><b id="tenantName">Loading</b><small id="tenantSub"></small></div></div>
-      <button class="icon-btn" id="themeBtn" title="Light or dark theme" aria-label="Switch theme"><span data-icon="theme"></span></button>
-      <button class="icon-btn" id="bellBtn" title="Notifications" aria-label="Notifications"><span data-icon="bell"></span></button>
+      <div class="tenant" id="tenantPill" title="Tenants" role="button" tabindex="0" style="visibility:hidden"><div class="av" id="tenantAv"></div><div><b id="tenantName"></b><small id="tenantSub"></small></div></div>
+      <button class="icon-btn" id="refreshBtn" title="Refresh (F5)" aria-label="Refresh"><span data-icon="refresh"></span></button>
+      <button class="icon-btn" id="bellBtn" title="What needs your attention" aria-label="Notifications"><span data-icon="bell"></span><span class="badge" id="bellBadge" hidden></span></button>
+      <button class="icon-btn" id="themeBtn" title="Light or dark" aria-label="Switch between light and dark"><span data-icon="theme"></span></button>
+      <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings"><span data-icon="settings"></span></button>
       <div class="winbtns" id="winbtns">
         <button aria-label="Minimise" data-win="min"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
         <button aria-label="Maximise" data-win="max"><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></button>
@@ -29,15 +31,20 @@
     </div>
   </header>
   <nav class="sidebar" id="sidebar" aria-label="Main"></nav>
-  <main class="main" id="main" tabindex="-1"><div class="loading" id="loading">Loading your estate...</div></main>
+  <main class="main" id="main" tabindex="-1"><div class="welcome"><div class="w-card"><p class="faint">Starting AEV...</p></div></div></main>
 </div>
 <div class="scrim" id="scrim"></div>
 <div class="palette" id="palette" role="dialog" aria-label="Search everything">
-  <div class="pin"><span data-icon="search"></span><input id="palInput" placeholder="Search people, devices, apps, groups, policies, pages and commands" autocomplete="off"><span class="kbd">Esc</span></div>
-  <div class="res" id="palRes"></div>
+  <div class="pin"><span data-icon="search"></span><input id="palInput" placeholder="Search people, devices, apps, groups, findings, pages and commands" autocomplete="off" aria-label="Search"><span class="kbd">Esc</span></div>
+  <div class="res" id="palRes" role="listbox"></div>
 </div>
+<div class="notif" id="notif" role="dialog" aria-label="What needs your attention"></div>
+<div class="dialog" id="dialog" role="dialog" aria-modal="true"></div>
 <script src="core.js"></script>
 <script src="pages.js"></script>
+<script src="insights.js"></script>
+<script src="explore.js"></script>
+<script src="track.js"></script>
 <script src="toolbox.js"></script>
 <script src="boot.js"></script>
 </body>

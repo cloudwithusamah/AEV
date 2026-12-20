@@ -68,73 +68,124 @@ function icon(name, size) {
 }
 function hydrateIcons(root) { (root || document).querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon, +el.dataset.size || 18); el.style.display = 'inline-grid'; }); }
 
+Object.assign(ICONS, {
+  server: '<rect x="4" y="4" width="16" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="16" height="6.5" rx="1.5"/><path d="M7.5 7.25h.01M7.5 16.75h.01"/>',
+  cost: '<circle cx="12" cy="12" r="8.5"/><path d="M14.5 9.2c-.4-.9-1.4-1.5-2.6-1.5-1.6 0-2.7.9-2.7 2s.9 1.6 2.7 2 2.8.9 2.8 2.1-1.2 2.1-2.8 2.1c-1.3 0-2.4-.6-2.8-1.6M12 6v1.7M12 16.3V18"/>',
+  alert: '<path d="M12 4 3 19.5h18z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  flag: '<path d="M5 20.5V4.5M5 5h11l-2 4 2 4H5"/>',
+  ticket: '<path d="M4 8.5V6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2.5a2.5 2.5 0 0 0 0 5V16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2.5a2.5 2.5 0 0 0 0-5Z"/>'
+});
+
 // ---------------------------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------------------------
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 function esc(v) { if (v === null || v === undefined) return ''; return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
-const num = n => (n === null || n === undefined || n === '') ? '' : Number(n).toLocaleString('en-GB');
+const num = n => (n === null || n === undefined || n === '' || isNaN(n)) ? (n === null || n === undefined ? '' : String(n)) : Number(n).toLocaleString('en-GB');
 const plural = (n, w, p) => `${num(n)} ${n === 1 ? w : (p || w + 's')}`;
-function initials(name) { const p = String(name || '?').replace(/[^A-Za-z ]/g, ' ').trim().split(/\s+/); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); }
-const PALETTE = ['#0A5BD3', '#12A6B9', '#7A4FD6', '#C2367A', '#D9822B', '#2F8F5B', '#3E64C9', '#B04A2E', '#0E7C86', '#6B5BD6'];
+function initials(name) { const p = String(name || '?').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); }
+const PALETTE = ['#0B5CD6', '#0E8C9C', '#6D4BD2', '#B8326E', '#C4741D', '#2B8556', '#3459C0', '#A3442A', '#11727C', '#5C51C6'];
 function colourFor(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; }
-function avatar(name, size) { const z = size || 22; return `<span class="avatar" style="width:${z}px;height:${z}px;font-size:${Math.round(z * .42)}px;background:${colourFor(name)}">${esc(initials(name))}</span>`; }
-function sevClass(s) { return ({ High: 'high', Medium: 'med', Low: 'low', Info: 'na' })[s] || 'na'; }
-function sevPill(s) { return `<span class="pill p-${sevClass(s)}">${esc(s)}</span>`; }
-function statusPill(v) {
-  const t = String(v == null ? '' : v);
-  const good = /^(ok|pass|good|ready|enabled|compliant|healthy|yes|on|connected|active|true|success|valid)$/i;
-  const bad = /^(fail|expired|blocker|high|non-?compliant|suspended|warning|critical|no|false|error|missing|off)$/i;
-  const warn = /^(review|expiring|weak|needs work|medium|partial|soft|report-only|grace)/i;
-  const cls = good.test(t) ? 'good' : bad.test(t) ? 'high' : warn.test(t) ? 'med' : 'na';
-  return `<span class="pill p-${cls}">${esc(t)}</span>`;
+function avatar(name, size) { const z = size || 22; return `<span class="avatar" style="width:${z}px;height:${z}px;font-size:${Math.round(z * .42)}px;background:${colourFor(name)}" aria-hidden="true">${esc(initials(name))}</span>`; }
+const SEV = { High: 'red', Medium: 'amber', Low: 'slate', Info: 'grey' };
+function sevTag(s) { return `<span class="tag t-${SEV[s] || 'grey'}">${esc(s)}</span>`; }
+// Status words map to a dot colour; text stays readable on its own (colour is never the only signal)
+function statusKind(v) {
+  const t = String(v == null ? '' : v).toLowerCase();
+  if (/^(ok|pass|passed|good|ready|enabled|compliant|healthy|yes|on|connected|active|true|success|valid|registered|applies|service operational|fixed|done|in use)$/.test(t)) return 'good';
+  if (/^(fail|failed|expired|blocker|high|noncompliant|non-compliant|suspended|critical|no|false|error|missing|off|disconnected|not registered|service degradation|service interruption|at risk|blocked|lockedout|not escrowed|not set up)$/.test(t) || t.startsWith('expired')) return 'bad';
+  if (/^(review|expiring|weak|needs work|medium|partial|warning|grace|report-only|investigating|in grace|soft fail|soft|restoring|eligible|in progress)/.test(t) || t.includes('warning')) return 'warn';
+  return 'na';
 }
-function daysText(d) { if (d === null || d === undefined || d === '') return ''; if (d < 0) return `${-d} days ago`; if (d === 0) return 'today'; if (d === 1) return 'tomorrow'; return `in ${d} days`; }
-function relDays(days) { if (days === null || days === undefined || days === '') return 'never'; if (days <= 0) return 'today'; if (days === 1) return 'yesterday'; if (days < 30) return `${days} days ago`; if (days < 365) return `${Math.round(days / 30)} months ago`; return `${(days / 365).toFixed(1)} years ago`; }
-function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
+function statusDot(v, label) { const k = statusKind(v); return `<span class="st ${k}"><i></i>${esc(label !== undefined ? label : v)}</span>`; }
+function daysText(d) { if (d === null || d === undefined || d === '') return ''; if (d < -1) return `${-d} days ago`; if (d === -1) return 'yesterday'; if (d === 0) return 'today'; if (d === 1) return 'tomorrow'; return `in ${d} days`; }
+function relDays(days) { if (days === null || days === undefined || days === '') return 'never'; if (days <= 0) return 'today'; if (days === 1) return 'yesterday'; if (days < 45) return `${days} days ago`; if (days < 400) return `${Math.round(days / 30)} months ago`; return `${(days / 365).toFixed(1)} years ago`; }
+function shortDate(iso) { if (!iso) return ''; const d = new Date(String(iso).replace(' ', 'T')); if (isNaN(d)) return String(iso); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+function toast(t, err) { $$('.toast').forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'toast' + (err ? ' err' : ''); el.setAttribute('role', 'status'); el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), err ? 6000 : 2800); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function healthCurve(h, m, l, k) { return Math.round(100 / (1 + ((10 * h) + (3 * m) + l) / (k || 200))); }
+function healthColour(s) { return s >= 80 ? 'var(--s-good)' : s >= 55 ? 'var(--s-warn)' : 'var(--s-bad)'; }
+function healthWord(s) { return s >= 80 ? 'Healthy' : s >= 55 ? 'Needs attention' : 'At risk'; }
+function findingKey(area, finding) { return `${area}|${String(finding).replace(/\d+(\.\d+)?/g, 'N')}`; }
 
 // ---------------------------------------------------------------------------------------------
-// Host bridge. Inside the app, WebView2 carries messages to and from PowerShell; in a browser
-// (demo, screenshots, tests) the same calls are logged and answered locally.
+// Host bridge. Inside the app, WebView2 carries messages to PowerShell; in a browser (demo, tests,
+// screenshots) the same calls are logged and answered locally.
 // ---------------------------------------------------------------------------------------------
 const Host = {
   wv: (window.chrome && window.chrome.webview) || null,
-  send(msg) { if (this.wv) this.wv.postMessage(msg); else console.info('[host]', JSON.stringify(msg)); },
-  inApp() { return !!this.wv; }
-};
-
-// Local state: owners, due dates, status, accepted risks, theme. Kept per tenant.
-const State = {
-  key() { return 'aev2:' + ((Store.d && Store.d.tenant && Store.d.tenant.id) || 'none'); },
-  all: {},
-  load() { try { this.all = JSON.parse(localStorage.getItem(this.key()) || '{}'); } catch (e) { this.all = {}; } this.all.fix = this.all.fix || {}; },
-  save() { try { localStorage.setItem(this.key(), JSON.stringify(this.all)); } catch (e) { } Host.send({ type: 'saveState', state: this.all }); },
-  fix(id) { return this.all.fix[id] || {}; },
-  setFix(id, patch) { this.all.fix[id] = Object.assign({}, this.all.fix[id], patch); this.save(); }
+  send(msg) { if (this.wv) this.wv.postMessage(msg); else console.info('[host]', JSON.stringify(msg).slice(0, 300)); },
+  inApp() { return !!this.wv; },
+  act(msg, what) { this.send(msg); if (!this.inApp()) toast(what || 'In the app this runs on your PC'); }
 };
 
 // ---------------------------------------------------------------------------------------------
-// Data index: sections by key, people, devices, apps and groups joined across sections
+// Tracker: owners, due dates, status and accepted risks. The same store the classic interface uses
+// (Settings.Actions and Settings.Risk, keyed by area and finding), so both interfaces agree.
+// The demo tenant keeps its tracker in the page only, so it never touches your real settings.
 // ---------------------------------------------------------------------------------------------
+const Tracker = {
+  actions: {}, risk: {}, local: false,
+  load(d) {
+    this.local = !!d.demo || !Host.inApp();
+    this.actions = Object.assign({}, (d.tracker && d.tracker.actions) || {}); this.risk = Object.assign({}, (d.tracker && d.tracker.risk) || {});
+    if (this.local) { try { const s = JSON.parse(localStorage.getItem('aev2:tracker:' + d.tenant.id) || 'null'); if (s) { this.actions = s.actions || {}; this.risk = s.risk || {}; } } catch (e) { } }
+  },
+  persist() { if (this.local) try { localStorage.setItem('aev2:tracker:' + Store.d.tenant.id, JSON.stringify({ actions: this.actions, risk: this.risk })); } catch (e) { } },
+  action(f) { return this.actions[f.key] || {}; },
+  riskOf(f) { const r = this.risk[f.key]; if (!r) return null; if (r.Until && new Date(r.Until) < new Date(new Date().toDateString())) return null; return r; },
+  status(f) { if (this.riskOf(f)) return 'Accepted'; return this.action(f).Status || 'Open'; },
+  setAction(f, patch) {
+    const a = Object.assign({ Owner: '', Due: '', Status: 'Open', Ticket: '', Notes: '' }, this.actions[f.key], patch, { Finding: f.finding });
+    this.actions[f.key] = a; this.persist();
+    if (!this.local) Host.send({ type: 'setAction', key: f.key, action: a });
+  },
+  setRisk(f, risk) {
+    if (risk) this.risk[f.key] = Object.assign({ Finding: f.finding, On: new Date().toISOString().slice(0, 10) }, risk); else delete this.risk[f.key];
+    this.persist();
+    if (!this.local) Host.send({ type: 'setRisk', key: f.key, risk: risk ? this.risk[f.key] : null });
+  },
+  open(f) { const s = this.status(f); return s !== 'Done' && s !== 'Accepted'; }
+};
+
+// ---------------------------------------------------------------------------------------------
+// Data index: sections by key; people, devices, apps and groups joined across sections; areas
+// ---------------------------------------------------------------------------------------------
+const AREAS = [
+  { id: 'identity', label: 'Identity', icon: 'people', areas: ['Identity', 'Users'], go: '#/people' },
+  { id: 'security', label: 'Security', icon: 'shield', areas: ['Security'], go: '#/insights' },
+  { id: 'devices', label: 'Devices', icon: 'device', areas: ['Devices'], go: '#/devices' },
+  { id: 'apps', label: 'Apps', icon: 'apps', areas: ['Apps'], go: '#/apps' },
+  { id: 'data', label: 'Data & sharing', icon: 'data', areas: ['Collaboration', 'Usage', 'Groups'], go: '#/data' },
+  { id: 'licences', label: 'Licences & cost', icon: 'licence', areas: ['Licences'], go: '#/licences' },
+  { id: 'azure', label: 'Azure & servers', icon: 'azure', areas: ['Azure', 'Servers'], go: '#/azure' },
+  { id: 'tenant', label: 'Tenant & health', icon: 'tenant', areas: ['Tenant', 'Service health', 'Service Health'], go: '#/tenant' }
+];
 const Store = {
-  d: null, sec: {}, page: {}, users: new Map(), devices: new Map(), apps: new Map(), groups: new Map(),
+  d: null, sec: {}, page: {}, users: new Map(), devices: new Map(), apps: new Map(), groups: new Map(), findings: [],
   load(d) {
     this.d = d; this.sec = {}; this.page = {};
     for (const p of d.pages || []) { this.page[p.name] = p; for (const s of p.sections || []) this.sec[s.key] = s; }
+    Tracker.load(d);
     this.index();
   },
   rows(key) { const s = this.sec[key]; return s ? (s.rows || []) : []; },
   has(key) { const s = this.sec[key]; return !!(s && !s.error); },
+  tile(page, title) { const p = this.page[page]; return p ? (p.tiles || []).find(t => t.title === title) || null : null; },
+  overview(title) { return (this.d.overview || []).find(t => t.title === title) || null; },
+  metric(key) { return (this.d.history || []).map(h => ({ date: h.Date, v: h.Metrics ? h.Metrics[key] : null })).filter(p => p.v !== null && p.v !== undefined && !isNaN(+p.v)); },
+  azure() { const p = this.page.Azure; return !!(p && (p.sections || []).length); },
   index() {
     const lc = v => String(v || '').toLowerCase();
     const U = new Map();
-    const get = upn => { const k = lc(upn); if (!k) return null; if (!U.has(k)) U.set(k, { upn: upn, roles: [], devices: [], findings: [], pim: [], legacy: [], forwarding: [], apps: [] }); return U.get(k); };
+    const get = upn => { const k = lc(upn); if (!k) return null; if (!U.has(k)) U.set(k, { upn: upn, roles: [], devices: [], pim: [], legacy: [], forwarding: [], unused: [] }); return U.get(k); };
     for (const u of this.rows('Users')) Object.assign(get(u.UPN), { user: u, name: u.Name });
-    for (const g of this.rows('Guests')) { const e = get(g.Email || g.UPN); if (e) { e.guest = g; e.name = e.name || g.Name; } }
+    for (const g of this.rows('Guests')) { const e = get(g.Email); if (e) { e.guest = g; e.name = e.name || g.Name; } }
     for (const m of this.rows('MfaUsers')) { const e = get(m.UPN); if (e) e.mfa = m; }
-    for (const r of this.rows('PrivilegedRoles')) { if (r.PrincipalType === 'User') { const e = get(r.UpnOrAppId); if (e) e.roles.push(r); } }
+    for (const r of this.rows('PrivilegedRoles')) if (r.PrincipalType === 'User') { const e = get(r.UpnOrAppId); if (e) e.roles.push(r); }
     for (const d of this.rows('Devices')) { const e = get(d.User); if (e) e.devices.push(d); }
     for (const r of this.rows('RiskyUsers')) { const e = get(r.UPN); if (e) e.risk = r; }
     for (const p of this.rows('PimActivations')) { const e = get(p.User); if (e) e.pim.push(p); }
@@ -145,9 +196,9 @@ const Store = {
     for (const h of this.rows('AdminHygiene')) { const e = get(h.UPN); if (e) e.hygiene = h; }
     for (const c of this.rows('CopilotInactive')) { const e = get(c.UPN); if (e) e.copilotInactive = c; }
     for (const b of this.rows('BreakGlass')) { const e = get(b.UPN); if (e) e.breakGlass = b; }
-    for (const a of this.rows('UnusedAdmins')) { const e = get(a.UPN); if (e) e.unused = (e.unused || []).concat(a); }
-    const caUsers = (this.d.caModel && this.d.caModel.Users) || [];
-    for (const cu of caUsers) { const e = U.get(lc(cu.Upn)); if (e) e.ca = cu; }
+    for (const c of this.rows('CaCoverage')) { const e = get(c.UPN); if (e) e.caGap = c; }
+    for (const a of this.rows('UnusedAdmins')) { const e = get(a.UPN); if (e) e.unused.push(a); }
+    for (const cu of ((this.d.caModel && this.d.caModel.Users) || [])) { const e = U.get(lc(cu.Upn)); if (e) e.ca = cu; }
     for (const [k, e] of U) if (!e.user && !e.guest) U.delete(k);
     this.users = U;
 
@@ -173,39 +224,33 @@ const Store = {
     for (const t of this.rows('TeamsList')) { const e = G.get(lc(t.Team)); if (e) e.team = t; }
     this.groups = G;
 
-    // Findings get a stable id and framework tags
-    this.findings = (this.d.findings || []).map((f, i) => Object.assign({}, f, { id: fid(f), tags: frameworkTags(f) }));
+    this.findings = (this.d.findings || []).map(f => Object.assign({}, f, { key: f.key || findingKey(f.area, f.finding), severity: f.originalSeverity || f.severity, tags: frameworkTags(f) }));
+    this.findings.forEach(f => { f.id = 'f' + hash(f.key); });
   },
-  findingsFor(text) {
-    const t = String(text || '').toLowerCase(); if (!t) return [];
-    return this.findings.filter(f => (f.finding + ' ' + f.detail).toLowerCase().includes(t));
+  openFindings() { return this.findings.filter(f => Tracker.open(f)); },
+  area(a) {
+    const fs = this.openFindings().filter(f => a.areas.includes(f.area));
+    const h = fs.filter(f => f.severity === 'High').length, m = fs.filter(f => f.severity === 'Medium').length, l = fs.filter(f => f.severity === 'Low').length;
+    return { findings: fs, high: h, medium: m, low: l, score: healthCurve(h, m, l, 40) };
   },
-  tile(page, title) { const p = this.page[page]; if (!p) return null; return (p.tiles || []).find(t => t.title === title) || null; },
-  overview(title) { return (this.d.overview || []).find(t => t.title === title) || null; },
-  metric(key) { return (this.d.history || []).map(h => ({ date: h.Date, v: h.Metrics ? h.Metrics[key] : null })).filter(p => p.v !== null && p.v !== undefined); }
+  findingsFor(...texts) {
+    const ts = texts.filter(Boolean).map(t => String(t).toLowerCase());
+    return this.findings.filter(f => { const s = (f.finding + ' ' + f.detail).toLowerCase(); return ts.some(t => t.length > 2 && s.includes(t)); });
+  }
 };
-function fid(f) { let h = 0; const s = f.area + '|' + String(f.finding).replace(/\d+/g, '#'); for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return 'f' + h.toString(36); }
+function hash(s) { let h = 0; for (const c of String(s)) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(36); }
 function frameworkTags(f) {
   const t = (f.finding + ' ' + f.detail).toLowerCase(); const tags = [];
   const map = [
-    [/legacy auth/, ['CE: Secure configuration', 'SCuBA MS.AAD.1.1', 'CIS 5.2.2.3']],
-    [/mfa|multi-factor/, ['CE: User access control', 'SCuBA MS.AAD.3.1', 'ZT: Identity']],
-    [/phishing-resistant/, ['SCuBA MS.AAD.3.6', 'ZT: Identity']],
-    [/consent/, ['CE: Malware protection', 'SCuBA MS.AAD.5.2', 'CIS 5.1.5.1']],
-    [/global admin|privileged|admin role|standing access/, ['CE: User access control', 'SCuBA MS.AAD.7.4', 'ZT: Identity']],
-    [/break-glass/, ['CE: User access control', 'CIS 1.1.2']],
-    [/spf|dkim|dmarc/, ['CE: Secure configuration', 'SCuBA MS.EXO.4.1', 'CIS 2.1.9']],
-    [/forward/, ['SCuBA MS.EXO.1.1', 'CIS 6.2.1']],
-    [/anyone|sharing|reshare/, ['CE: Secure configuration', 'SCuBA MS.SHAREPOINT.1.1', 'ZT: Data']],
-    [/bitlocker|encrypt/, ['CE: Secure configuration', 'ZT: Devices']],
-    [/patch|update ring|windows 10|out of support/, ['CE: Security update management', 'ZT: Devices']],
-    [/defender|sensor|exposure/, ['CE: Malware protection', 'ZT: Devices']],
-    [/non-compliant|compliance/, ['CE: Secure configuration', 'ZT: Devices']],
-    [/apple|token|certificate|secret/, ['ZT: Infrastructure']],
-    [/copilot/, ['ZT: Data']],
-    [/inactive|never signed in|disabled account/, ['CE: User access control', 'ZT: Identity']]
+    [/legacy auth/, ['Cyber Essentials', 'SCuBA MS.AAD.1.1']], [/no mfa|mfa method|mfa registered|not mfa/, ['Cyber Essentials', 'SCuBA MS.AAD.3.1']],
+    [/phishing-resistant/, ['SCuBA MS.AAD.3.6']], [/consent/, ['Cyber Essentials', 'SCuBA MS.AAD.5.2']], [/standing access|admin role assignment|privileged account|global admin/, ['Cyber Essentials', 'SCuBA MS.AAD.7.4']],
+    [/break-glass/, ['Cyber Essentials']], [/spf|dmarc/, ['SCuBA MS.EXO.4.1']], [/dkim/, ['SCuBA MS.EXO.3.1']], [/forward/, ['SCuBA MS.EXO.1.1']],
+    [/anyone|sharing|reshare/, ['Cyber Essentials', 'SCuBA MS.SHAREPOINT.1.1']], [/bitlocker|encrypt/, ['Cyber Essentials']], [/patch|update ring|windows 10|out of support|end of support/, ['Cyber Essentials']],
+    [/defender|sensor|exposure/, ['Cyber Essentials']], [/non-compliant/, ['Cyber Essentials']], [/inactive|never signed in|disabled account/, ['Cyber Essentials']]
   ];
   for (const [rx, tg] of map) if (rx.test(t)) for (const x of tg) if (!tags.includes(x)) tags.push(x);
+  const zt = { Identity: 'Identity', Users: 'Identity', Devices: 'Devices', Apps: 'Applications', Collaboration: 'Data', Usage: 'Data', Security: 'Security operations', Azure: 'Infrastructure', Servers: 'Infrastructure' }[f.area];
+  if (zt) tags.push('Zero Trust: ' + zt);
   return tags.slice(0, 4);
 }
 
@@ -216,25 +261,30 @@ const Routes = {};
 function route(name, fn) { Routes[name] = fn; }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 function currentRoute() { const h = (location.hash || '#/today').slice(2); const [name, ...rest] = h.split('/'); return { name: name || 'today', arg: rest.map(decodeURIComponent).join('/') }; }
-function render() {
+let lastRoute = '';
+function render(keepScroll) {
   if (!Store.d) return;
   const r = currentRoute(); const fn = Routes[r.name] || Routes.today;
-  const main = $('#main');
-  main.innerHTML = `<div class="page">${fn(r.arg)}</div>`;
+  const main = $('#main'); const top = main.scrollTop; const same = lastRoute === r.name + '/' + r.arg; lastRoute = r.name + '/' + r.arg;
+  let html; try { html = fn(r.arg); } catch (e) { console.error(e); html = `<div class="empty">This page hit a problem: ${esc(e.message)}</div>`; }
+  main.innerHTML = `<div class="page${same ? '' : ' enter'}">${html}</div>`;
   hydrateIcons(main); bindPage(main);
-  main.scrollTop = 0;
+  main.scrollTop = (keepScroll || same) ? top : 0;
   markNav(r.name);
-  if (window.afterRender) { const f = window.afterRender; window.afterRender = null; f(main); }
+  const after = window.afterRender; window.afterRender = null; if (after) after(main);
 }
 function bindPage(root) {
-  $$('[data-go]', root).forEach(el => el.addEventListener('click', e => { e.stopPropagation(); go(el.dataset.go); }));
-  $$('[data-host]', root).forEach(el => el.addEventListener('click', () => { const m = JSON.parse(el.dataset.host); Host.send(m); if (!Host.inApp()) toast(m.toast || 'In the app this runs: ' + m.type); }));
-  $$('[data-copy]', root).forEach(el => el.addEventListener('click', e => { e.stopPropagation(); try { navigator.clipboard.writeText(el.dataset.copy); } catch (x) { } toast('Copied'); }));
+  $$('[data-go]', root).forEach(el => el.addEventListener('click', e => { if (e.target.closest('a[href],button') && e.target.closest('a[href],button') !== el) return; e.preventDefault(); go(el.dataset.go); }));
+  $$('[data-host]', root).forEach(el => el.addEventListener('click', e => { e.stopPropagation(); const m = JSON.parse(el.dataset.host); const t = m.toast; delete m.toast; if (m.type === 'refresh') window._refreshing = true; Host.act(m, t); }));
+  $$('[data-copy]', root).forEach(el => el.addEventListener('click', e => { e.stopPropagation(); try { navigator.clipboard.writeText(el.dataset.copy); } catch (x) { } toast('Copied to the clipboard'); }));
   $$('table.t[data-tbl]', root).forEach(t => Table.bind(t));
+  Chart.drawRunways(root);
 }
+window.addEventListener('resize', debounce(() => Chart.drawRunways(), 150));
+document.addEventListener('click', e => { const g = e.target.closest && e.target.closest('.rw-svg [data-go]'); if (g) go(g.getAttribute('data-go')); });
 
 // ---------------------------------------------------------------------------------------------
-// Table: sortable, filterable, chips, row links, progressive rendering
+// Table: sort, filter, chips, row links, people and status formatting, progressive rendering
 // ---------------------------------------------------------------------------------------------
 const Table = {
   defs: {}, seq: 0,
@@ -242,10 +292,10 @@ const Table = {
     opt = opt || {};
     const id = 't' + (++this.seq);
     const cols = opt.cols || Object.keys(rows[0] || {}).filter(c => !c.startsWith('_'));
-    this.defs[id] = { rows, cols, opt, sort: opt.sort || null, dir: 1, q: '', chip: null, limit: opt.limit || 60 };
-    const chips = opt.chips ? `<div class="split">${opt.chips.map((c, i) => `<button class="chip" data-chip="${i}" data-for="${id}">${esc(c.label)}</button>`).join('')}</div>` : '';
-    const tools = opt.tools === false ? '' : `<div class="table-tools"><label class="filter">${icon('search', 15)}<input data-filter="${id}" placeholder="${esc(opt.placeholder || 'Filter this table')}"></label>${chips}<span class="count-label" data-count="${id}"></span>${opt.extraTools || ''}<button class="btn sm subtle" data-csv="${id}">${icon('export', 15)} CSV</button></div>`;
-    return `<div class="card flush">${tools}<div class="tbl-wrap" style="${opt.maxh ? 'max-height:' + opt.maxh + 'px' : ''}"><table class="t" data-tbl="${id}"><thead></thead><tbody></tbody></table></div><div class="tbl-more" data-more="${id}"></div></div>`;
+    this.defs[id] = { rows, cols, opt, sort: opt.sort || null, dir: opt.dir || 1, q: '', chip: null, limit: opt.limit || 80 };
+    const chips = opt.chips ? opt.chips.map((c, i) => `<button class="chip" data-chip="${i}" data-for="${id}">${esc(c.label)} <span class="c">${rows.filter(c.test).length}</span></button>`).join('') : '';
+    const tools = opt.tools === false ? '' : `<div class="tt"><label class="filter">${icon('search', 15)}<input data-filter="${id}" placeholder="${esc(opt.placeholder || 'Filter')}" aria-label="Filter this table"></label>${chips}<span class="count" data-count="${id}"></span><button class="btn sm ghost" data-csv="${id}" title="Save as CSV">${icon('export', 15)} CSV</button></div>`;
+    return `<div class="panel">${tools}<div class="tbl-wrap" style="${opt.maxh ? 'max-height:' + opt.maxh + 'px' : ''}"><table class="t" data-tbl="${id}"><thead></thead><tbody></tbody></table></div><div class="tfoot" data-more="${id}" hidden></div></div>`;
   },
   view(def) {
     let r = def.rows;
@@ -254,119 +304,173 @@ const Table = {
     if (def.sort) { const c = def.sort, d = def.dir; r = r.slice().sort((a, b) => { const x = a[c], y = b[c]; if (x === y) return 0; if (x === null || x === undefined || x === '') return 1; if (y === null || y === undefined || y === '') return -1; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })) * d; }); }
     return r;
   },
+  isPerson: c => /^(User|UPN|Admin|Owner|Principal|InvitedBy|Inviter|Name|Account|Mailbox)$/.test(c),
   cell(def, row, c) {
     const v = row[c]; const f = def.opt.fmt && def.opt.fmt[c];
     if (f) return f(v, row);
-    if (typeof v === 'boolean') return v ? `<span class="pill p-good">Yes</span>` : `<span class="faint">No</span>`;
-    if (/^(Status|Result|Compliance|Risk|State|Severity|Health)$/.test(c)) return c === 'Severity' ? sevPill(v) : statusPill(v);
-    if (/Percent$|Pct$/.test(c) && typeof v === 'number') return `<div class="split"><div class="bar" style="width:70px"><i style="width:${Math.min(100, v)}%"></i></div><span>${v}%</span></div>`;
+    if (v === null || v === undefined || v === '') return '<span class="faint">-</span>';
+    if (typeof v === 'boolean') return v ? 'Yes' : '<span class="faint">No</span>';
+    if (c === 'Severity' || c === 'Risk' && /^(High|Medium|Low)$/.test(v)) return sevTag(v);
+    if (/^(Status|Result|Compliance|State|Health|Impact|Onboarding|Sensor|Exposure|Signal|DKIM|SPF|DMARC|Encrypted)$/.test(c) && typeof v === 'string') return statusDot(v);
+    if (/Percent$|Pct$/.test(c) && typeof v === 'number') return `<span class="mini-bar"><span class="b"><i style="width:${Math.min(100, v)}%"></i></span>${v}%</span>`;
+    if (/^DaysLeft$/.test(c) && typeof v === 'number') return `<span class="tag t-${v < 0 ? 'red' : v <= 14 ? 'red' : v <= 30 ? 'amber' : 'grey'}">${v < 0 ? 'expired' : v + ' days'}</span>`;
     if (typeof v === 'number') return num(v);
     if (Array.isArray(v)) return esc(v.join(', '));
+    if ((c === 'Name' || c === 'Admin' || c === 'Principal' || c === 'Owner') && !def.opt.noAvatar && /^[A-Z][a-z]+ [A-Z]/.test(v)) return `<span class="who">${avatar(v, 22)}${esc(v)}</span>`;
     return esc(v);
   },
   draw(t) {
     const id = t.dataset.tbl, def = this.defs[id]; if (!def) return;
     const rows = this.view(def);
-    const label = c => (def.opt.labels && def.opt.labels[c]) || c.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/Upn/i, 'UPN');
-    t.tHead.innerHTML = '<tr>' + def.cols.map(c => `<th data-col="${esc(c)}">${esc(label(c))}<span class="sort">${def.sort === c ? (def.dir > 0 ? '▲' : '▼') : ''}</span></th>`).join('') + '</tr>';
+    const label = c => (def.opt.labels && def.opt.labels[c]) || c.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\bUpn\b/i, 'UPN').replace(/ Gb$/, ' (GB)').replace(/^Days Left$/, 'Expires');
+    const isNumCol = c => rows.slice(0, 20).some(r => typeof r[c] === 'number') && !/Percent$|Pct$|DaysLeft/.test(c);
+    t.tHead.innerHTML = '<tr>' + def.cols.map(c => `<th scope="col" class="${isNumCol(c) ? 'r' : ''}" data-col="${esc(c)}" aria-sort="${def.sort === c ? (def.dir > 0 ? 'ascending' : 'descending') : 'none'}">${esc(label(c))}${def.sort === c ? `<span class="s">${def.dir > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('') + '</tr>';
     const shown = rows.slice(0, def.limit);
-    t.tBodies[0].innerHTML = shown.length ? shown.map((r, i) => `<tr class="${def.opt.link ? 'clickable' : ''}" data-i="${def.rows.indexOf(r)}">` + def.cols.map((c, ci) => { const isNum = typeof r[c] === 'number'; const long = typeof r[c] === 'string' && r[c].length > 48; let h = this.cell(def, r, c); if (ci === 0 && def.opt.link) h = `<span class="lnk">${h}</span>`; return `<td class="${isNum ? 'num' : ''}${long ? ' wrap' : ''}">${h}</td>`; }).join('') + '</tr>').join('') : `<tr><td colspan="${def.cols.length}"><div class="empty">${esc(def.opt.empty || 'Nothing to show. That is usually good news.')}</div></td></tr>`;
+    t.tBodies[0].innerHTML = shown.length ? shown.map(r => `<tr class="${def.opt.link ? 'go' : ''}" data-i="${def.rows.indexOf(r)}"${def.opt.link ? ' tabindex="0"' : ''}>` + def.cols.map(c => { const v = r[c]; const cls = (typeof v === 'number' && isNumCol(c) ? 'r' : '') + (typeof v === 'string' && v.length > 56 ? ' wrap' : ''); return `<td class="${cls}">${this.cell(def, r, c)}</td>`; }).join('') + '</tr>').join('') : `<tr><td colspan="${def.cols.length}"><div class="empty">${esc(def.opt.empty || 'Nothing here. That is usually good news.')}</div></td></tr>`;
     const cnt = $(`[data-count="${id}"]`); if (cnt) cnt.textContent = rows.length === def.rows.length ? plural(def.rows.length, 'row') : `${num(rows.length)} of ${num(def.rows.length)}`;
     const more = $(`[data-more="${id}"]`);
-    if (more) { more.style.display = rows.length > def.limit ? '' : 'none'; more.innerHTML = `Showing ${num(shown.length)} of ${num(rows.length)} <button class="btn sm" data-moreb="${id}">Show more</button>`; const b = $(`[data-moreb="${id}"]`); if (b) b.onclick = () => { def.limit += 200; this.draw(t); }; }
-    $$('th', t).forEach(th => th.onclick = () => { const c = th.dataset.col; if (def.sort === c) def.dir = -def.dir; else { def.sort = c; def.dir = 1; } this.draw(t); });
-    if (def.opt.link) $$('tbody tr[data-i]', t).forEach(tr => tr.onclick = () => go(def.opt.link(def.rows[+tr.dataset.i])));
+    if (more) { more.hidden = rows.length <= def.limit; more.innerHTML = `Showing ${num(shown.length)} of ${num(rows.length)} <button class="btn sm" data-moreb="${id}">Show ${num(Math.min(250, rows.length - shown.length))} more</button>`; const b = $(`[data-moreb="${id}"]`); if (b) b.onclick = () => { def.limit += 250; this.draw(t); }; }
+    $$('th', t).forEach(th => th.onclick = () => { const c = th.dataset.col; if (def.sort === c) def.dir = -def.dir; else { def.sort = c; def.dir = isNumCol(c) ? -1 : 1; } this.draw(t); });
+    if (def.opt.link) $$('tbody tr[data-i]', t).forEach(tr => { const open = () => go(def.opt.link(def.rows[+tr.dataset.i])); tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(); }; });
   },
   bind(t) {
     const id = t.dataset.tbl, def = this.defs[id];
     const inp = $(`[data-filter="${id}"]`); if (inp) inp.oninput = debounce(() => { def.q = inp.value; this.draw(t); }, 120);
     $$(`[data-for="${id}"]`).forEach(ch => ch.onclick = () => { const i = +ch.dataset.chip; def.chip = def.chip === i ? null : i; $$(`[data-for="${id}"]`).forEach(x => x.classList.toggle('on', +x.dataset.chip === def.chip)); this.draw(t); });
-    const csv = $(`[data-csv="${id}"]`); if (csv) csv.onclick = () => { const rows = this.view(def); const q = v => '"' + String(v == null ? '' : (Array.isArray(v) ? v.join('; ') : v)).replace(/"/g, '""') + '"'; const text = [def.cols.join(',')].concat(rows.map(r => def.cols.map(c => q(r[c])).join(','))).join('\r\n'); Host.send({ type: 'saveFile', name: (def.opt.name || 'aev-table') + '.csv', text }); if (!Host.inApp()) toast(`CSV with ${plural(rows.length, 'row')} ready`); };
+    const csv = $(`[data-csv="${id}"]`); if (csv) csv.onclick = () => { const rows = this.view(def); const q = v => '"' + String(v == null ? '' : (Array.isArray(v) ? v.join('; ') : v)).replace(/"/g, '""') + '"'; const text = [def.cols.join(',')].concat(rows.map(r => def.cols.map(c => q(r[c])).join(','))).join('\r\n'); Host.act({ type: 'saveFile', name: (def.opt.name || 'aev') + '.csv', text }, `CSV with ${plural(rows.length, 'row')} is ready to save`); };
     this.draw(t);
   }
 };
 function section(key, opt) {
   opt = opt || {}; const s = Store.sec[key]; if (!s) return '';
-  const title = opt.title || s.title;
-  const gap = s.error ? `<div class="gap">${icon('warn', 14)} Not available: ${esc(String(s.error).split('\n')[0])}. See Permissions.</div>` : '';
-  return `<div class="section-title">${esc(title)}${opt.sub ? `<span class="sub">${esc(opt.sub)}</span>` : ''}</div>${(opt.desc !== false && s.description) ? `<p class="desc">${esc(opt.desc || s.description)}</p>` : ''}${gap}${Table.html(s.rows || [], Object.assign({ name: key }, opt))}`;
+  const gap = s.error ? `<div class="gapnote">${icon('alert', 15)} Not available: ${esc(String(s.error).split('\n')[0].replace(/^[^-]+- /, ''))}. <a href="#/permissions">Permissions</a></div>` : '';
+  return `<div class="sec-title"><h2>${esc(opt.title || s.title)}</h2>${opt.sub ? `<span class="sub">${esc(opt.sub)}</span>` : ''}</div>${opt.desc !== false && (opt.desc || s.description) ? `<p class="sec-desc">${esc(opt.desc || s.description)}</p>` : ''}${gap}${Table.html(opt.rows || s.rows || [], Object.assign({ name: key }, opt))}`;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Charts (hand-drawn SVG)
 // ---------------------------------------------------------------------------------------------
 const Chart = {
-  spark(pts, colour) {
+  spark(pts, colour, w, h) {
     const v = pts.map(p => +p.v).filter(x => !isNaN(x)); if (v.length < 2) return '';
-    const mn = Math.min(...v), mx = Math.max(...v), w = 72, h = 24, r = (mx - mn) || 1;
+    w = w || 64; h = h || 22; const mn = Math.min(...v), mx = Math.max(...v), r = (mx - mn) || 1;
     const d = v.map((y, i) => `${i ? 'L' : 'M'}${(i / (v.length - 1) * w).toFixed(1)} ${(h - 2 - (y - mn) / r * (h - 4)).toFixed(1)}`).join('');
-    return `<svg class="spark" viewBox="0 0 ${w} ${h}" fill="none"><path d="${d}" stroke="${colour || 'var(--accent)'}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" aria-hidden="true"><path d="${d}" stroke="${colour || 'var(--accent)'}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   },
   line(series, opt) {
-    opt = opt || {}; const W = opt.w || 640, H = opt.h || 200, L = 34, R = 10, T = 10, B = 24;
-    const all = series.flatMap(s => s.pts.map(p => +p.v)); if (!all.length) return '<div class="empty">No history yet</div>';
+    opt = opt || {}; const W = opt.w || 640, H = opt.h || 200, L = 36, R = 12, T = 10, B = 24;
+    const all = series.flatMap(s => s.pts.map(p => +p.v)); if (!all.length) return '<div class="empty">No history yet. Trends appear after the second refresh.</div>';
     let mn = opt.min !== undefined ? opt.min : Math.min(...all), mx = opt.max !== undefined ? opt.max : Math.max(...all); if (mx === mn) { mx += 1; mn -= 1; }
+    const pad = (mx - mn) * .08; if (opt.min === undefined) mn -= pad; if (opt.max === undefined) mx += pad;
     const n = Math.max(...series.map(s => s.pts.length)); const X = i => L + i / Math.max(1, n - 1) * (W - L - R); const Y = v => T + (1 - (v - mn) / (mx - mn)) * (H - T - B);
     const ticks = [mn, mn + (mx - mn) / 2, mx];
-    let g = ticks.map(t => `<line class="gridline" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${Math.round(t)}</text>`).join('');
+    let g = ticks.map(t => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/><text x="${L - 8}" y="${(Y(t) + 4).toFixed(1)}" text-anchor="end">${opt.fmt ? opt.fmt(t) : Math.round(t)}</text>`).join('');
     const dates = series[0].pts.map(p => p.date);
-    [0, Math.floor((n - 1) / 2), n - 1].forEach(i => { if (dates[i]) g += `<text x="${X(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${new Date(dates[i]).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</text>`; });
-    const paths = series.map(s => { const d = s.pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(+p.v).toFixed(1)}`).join(''); const area = opt.area ? `<path d="${d}L${X(s.pts.length - 1)} ${H - B}L${X(0)} ${H - B}Z" fill="${s.colour}" opacity=".08"/>` : ''; const last = s.pts[s.pts.length - 1]; return `${area}<path d="${d}" fill="none" stroke="${s.colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${X(s.pts.length - 1)}" cy="${Y(+last.v)}" r="3.5" fill="${s.colour}"/>`; }).join('');
+    [0, Math.floor((n - 1) / 2), n - 1].forEach(i => { if (dates[i]) g += `<text x="${X(i).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${shortDate(dates[i])}</text>`; });
+    const paths = series.map(s => { const d = s.pts.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(+p.v).toFixed(1)}`).join(''); const area = opt.area ? `<path d="${d}L${X(s.pts.length - 1)} ${H - B}L${X(0)} ${H - B}Z" fill="${s.colour}" opacity=".08"/>` : ''; const last = s.pts[s.pts.length - 1]; return `${area}<path d="${d}" fill="none" stroke="${s.colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${X(s.pts.length - 1).toFixed(1)}" cy="${Y(+last.v).toFixed(1)}" r="3.5" fill="${s.colour}"/>`; }).join('');
     const mark = opt.mark !== undefined && opt.mark !== null ? `<line x1="${X(opt.mark)}" x2="${X(opt.mark)}" y1="${T}" y2="${H - B}" stroke="var(--accent)" stroke-dasharray="3 3"/>` : '';
-    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.label || 'Trend chart')}">${g}${paths}${mark}</svg>` + (series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.colour}"></i>${esc(s.name)}</span>`).join('')}</div>` : '');
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opt.label || 'Trend')}">${g}${paths}${mark}</svg>` + (series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.colour}"></i>${esc(s.name)}</span>`).join('')}</div>` : '');
   },
-  ring(pct, colour, size) {
-    const r = 32, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, +pct || 0));
-    return `<div class="ring" style="${size ? `width:${size}px;height:${size}px` : ''}"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="${r}" fill="none" stroke="var(--surface-3)" stroke-width="7"/><circle cx="38" cy="38" r="${r}" fill="none" stroke="${colour}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p / 100)}"/></svg><b>${pct === null || pct === undefined ? '-' : Math.round(p)}</b></div>`;
+  ring(pct, colour, size, label) {
+    size = size || 64; const r = 26, c = 2 * Math.PI * r, p = Math.max(0, Math.min(100, +pct || 0));
+    return `<div class="ring" style="width:${size}px;height:${size}px" role="img" aria-label="${esc(label || '')} ${Math.round(p)} out of 100"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--line-2)" stroke-width="6"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="${colour}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - p / 100)).toFixed(1)}"/></svg><b style="font-size:${Math.round(size * .28)}px">${pct === null || pct === undefined ? '-' : Math.round(p)}</b></div>`;
   },
-  bars(items, opt) {
-    opt = opt || {}; const mx = Math.max(1, ...items.map(i => +i.v || 0));
-    return `<div>${items.map(i => `<div style="display:grid;grid-template-columns:${opt.lw || 150}px 1fr 64px;gap:10px;align-items:center;padding:5px 0;font-size:13px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.label)}</span><div class="bar" style="height:8px"><i style="width:${(+i.v || 0) / mx * 100}%;background:${i.colour || 'var(--accent)'}"></i></div><span style="text-align:right;font-variant-numeric:tabular-nums" class="muted">${esc(i.text !== undefined ? i.text : num(i.v))}</span></div>`).join('')}</div>`;
+  hbars(items, opt) {
+    opt = opt || {}; const mx = opt.max || Math.max(1, ...items.map(i => i.segs ? i.segs.reduce((a, s) => a + s.v, 0) : (+i.v || 0)));
+    return `<div class="hbars" style="--lw:${opt.lw || 150}px">${items.map(i => { const segs = i.segs || [{ v: +i.v || 0, c: i.colour || 'var(--accent)' }]; return `<div class="hb"${i.go ? ` data-go="${i.go}" style="cursor:pointer"` : ''}><span title="${esc(i.label)}">${esc(i.label)}</span><span class="track">${segs.map(s => `<i style="width:${(s.v / mx * 100).toFixed(2)}%;background:${s.c}"></i>`).join('')}</span><span class="v">${esc(i.text !== undefined ? i.text : num(i.v))}</span></div>`; }).join('')}</div>`;
   },
-  stack(parts) { const t = parts.reduce((a, p) => a + p.v, 0) || 1; return `<div class="stack">${parts.map(p => `<i style="width:${p.v / t * 100}%;background:${p.c}"></i>`).join('')}</div>`; }
+  stack(parts) { const t = parts.reduce((a, p) => a + p.v, 0) || 1; return `<div class="stack">${parts.map(p => `<i style="width:${p.v / t * 100}%;background:${p.c}" title="${esc(p.t || '')}"></i>`).join('')}</div>`; },
+  // Runway: things that expire, placed on a time axis from 14 days ago to `days` ahead
+  // Drawn after layout at the real width, so labels stay legible at any window size
+  _rw: {}, _rwSeq: 0,
+  runway(items, opt) { const id = 'rw' + (++this._rwSeq); this._rw[id] = { items, opt: opt || {} }; return `<div class="rw-host" data-rw="${id}" style="min-height:92px"></div>`; },
+  drawRunways(root) { $$('.rw-host[data-rw]', root || document).forEach(el => { const r = this._rw[el.dataset.rw]; if (r) el.innerHTML = this.runwaySvg(r.items, Object.assign({}, r.opt, { w: Math.max(320, el.clientWidth) })); }); },
+  runwaySvg(items, opt) {
+    opt = opt || {}; const days = opt.days || 60, back = Math.max(7, Math.round(days / 5)), W = opt.w || 900, H = 92, L = 6, R = 6, axis = 58;
+    const X = d => L + (Math.max(-back, Math.min(days, d)) + back) / (days + back) * (W - L - R);
+    let g = `<line class="axis" x1="${L}" x2="${W - R}" y1="${axis}" y2="${axis}"/>`;
+    const step = days <= 60 ? (W < 600 ? 30 : 14) : days <= 120 ? 30 : 60;
+    for (let d = 0; d <= days; d += step) g += `<line class="tick" x1="${X(d)}" x2="${X(d)}" y1="${axis - 50}" y2="${axis + 4}"/><text x="${X(d)}" y="${axis + 18}" text-anchor="${d === 0 ? 'start' : X(d) > W - 40 ? 'end' : 'middle'}">${d === 0 ? 'today' : '+' + d + ' days'}</text>`;
+    g += `<rect x="${L}" y="${axis - 50}" width="${X(0) - L}" height="50" fill="var(--red-soft)" opacity=".7"/><text x="${L + 4}" y="${axis - 38}">expired</text>`;
+    g += `<line x1="${X(0)}" x2="${X(0)}" y1="${axis - 54}" y2="${axis + 4}" stroke="var(--accent)" stroke-width="1.5"/>`;
+    const lanes = []; const placed = items.slice().sort((a, b) => a.d - b.d).map(it => { const x = X(it.d); let lane = 0; while (lanes[lane] !== undefined && x - lanes[lane] < 14) lane++; lanes[lane] = x; return Object.assign({ x, lane: Math.min(lane, 3) }, it); });
+    g += placed.map(p => { const y = axis - 10 - p.lane * 12; const c = p.d < 0 ? 'var(--s-bad)' : p.d <= 14 ? 'var(--s-bad)' : p.d <= 30 ? 'var(--s-warn)' : 'var(--slate)'; return `<g${p.go ? ` data-go="${p.go}" style="cursor:pointer"` : ''}><title>${esc(p.t)} · ${esc(p.k)} · ${esc(daysText(p.d))}</title><line x1="${p.x}" x2="${p.x}" y1="${y}" y2="${axis}" stroke="${c}" stroke-width="1.2" opacity=".5"/><circle cx="${p.x}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="2"/></g>`; }).join('');
+    return `<svg class="rw-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${items.length} items expiring over the next ${days} days">${g}</svg>`;
+  },
+  funnel(steps) {
+    const mx = Math.max(1, steps[0].v); let html = '<div class="funnel">';
+    steps.forEach((s, i) => { if (i) { const lost = steps[i - 1].v - s.v; if (lost > 0) html += `<div class="drop">${num(lost)} not ${esc(s.lost || 'carried on')}</div>`; } html += `<div class="fs"><span>${esc(s.label)}</span><div class="fb2" style="width:${Math.max(6, s.v / mx * 100)}%;background:${s.c || 'var(--accent)'}">${num(s.v)}</div></div>`; });
+    return html + '</div>';
+  }
 };
-function scoreColour(s) { return s >= 80 ? 'var(--good)' : s >= 55 ? 'var(--med)' : 'var(--high)'; }
-function stateFor(s) { return ({ good: 'good', warn: 'warn', bad: 'bad', info: 'info', na: 'na' })[s] || 'info'; }
-function tileHtml(t, opt) {
-  opt = opt || {}; if (!t) return '';
-  const title = t.title || t.Title, value = t.value !== undefined ? t.value : t.Value, sub = t.detail !== undefined ? t.detail : t.Sub, st = t.state || t.State;
-  const spark = opt.metric ? Chart.spark(Store.metric(opt.metric), opt.sparkColour) : '';
-  return `<div class="tile ${opt.go ? 'link' : ''}" ${opt.go ? `data-go="${opt.go}"` : ''}><span class="state st-${stateFor(st)}"></span><div class="t">${esc(title)}</div><div class="v">${esc(value)}</div><div class="s">${esc(sub)}</div>${spark}</div>`;
+function kpiStrip(items) {
+  return `<div class="kpis">${items.filter(Boolean).map(k => { const series = k.metric ? Store.metric(k.metric) : []; let delta = ''; if (series.length > 1 && k.showDelta !== false) { const a = +series[series.length - 2].v, b = +series[series.length - 1].v; const d = Math.round((b - a) * 10) / 10; const good = k.lowerIsBetter ? d < 0 : d > 0; delta = (d === 0 ? '<span class="delta flat">No change</span>' : `<span class="delta ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${num(d)}</span>`) + (k.detail ? ' · ' : ''); } const tag = k.go ? 'a' : 'div'; return `<${tag} class="kpi" ${k.go ? `href="${k.go}"` : ''}><div class="l"><span class="sd ${k.state || 'na'}"></span>${esc(k.label)}</div><div class="v">${esc(k.value)}</div><div class="d">${delta}${esc(k.detail || '')}</div>${Chart.spark(series, k.sparkColour)}</${tag}>`; }).join('')}</div>`;
 }
+function tidyMoney(v) { return typeof v === 'string' ? v.replace(/^GBP\s?/, '£').replace(/^USD\s?/, '$').replace(/^EUR\s?/, '€').replace(/\bGBP\s?(?=\d)/g, '£') : v; }
+function kpiFromTile(t, extra) { if (!t) return null; return Object.assign({ label: t.title || t.Title, value: tidyMoney(t.value !== undefined ? t.value : t.Value), detail: tidyMoney(t.detail !== undefined ? t.detail : t.Sub), state: ({ good: 'good', warn: 'warn', bad: 'bad', info: 'info', na: 'na' })[t.state || t.State] || 'na' }, extra || {}); }
 
 // ---------------------------------------------------------------------------------------------
-// Command palette (Ctrl+K)
+// Palette (Ctrl+K), notifications and dialogs
 // ---------------------------------------------------------------------------------------------
 const Palette = {
-  open() { $('#scrim').classList.add('on'); $('#palette').classList.add('on'); const i = $('#palInput'); i.value = ''; this.search(''); setTimeout(() => i.focus(), 10); },
+  open() { closeFloating(); $('#scrim').classList.add('on'); $('#palette').classList.add('on'); const i = $('#palInput'); i.value = ''; this.search(''); setTimeout(() => i.focus(), 10); },
   close() { $('#scrim').classList.remove('on'); $('#palette').classList.remove('on'); },
   items(q) {
-    const out = []; const ql = q.toLowerCase();
+    const out = []; const ql = q.toLowerCase().trim();
     const add = (grp, ic, label, sub, hash) => out.push({ grp, ic, label, sub, hash });
-    for (const n of NAV.flatMap(g => g.items)) if (!q || n.label.toLowerCase().includes(ql)) add('Pages', n.icon, n.label, 'Go to page', '#/' + n.id);
-    if (q.length >= 2) {
-      let c = 0; for (const u of Store.users.values()) { if (c > 6) break; if ((u.name + ' ' + u.upn).toLowerCase().includes(ql)) { add('People', 'user', u.name, u.upn, '#/user/' + encodeURIComponent(u.upn)); c++; } }
-      c = 0; for (const d of Store.devices.values()) { if (c > 4) break; if ((d.name + ' ' + d.device.User + ' ' + d.device.Model).toLowerCase().includes(ql)) { add('Devices', 'device', d.name, d.device.Model + ' - ' + d.device.User, '#/device/' + encodeURIComponent(d.name)); c++; } }
-      c = 0; for (const a of Store.apps.values()) { if (c > 4) break; if (a.name.toLowerCase().includes(ql)) { add('Apps', 'apps', a.name, a.reg ? 'App registration' : 'Enterprise app', '#/app/' + encodeURIComponent(a.name)); c++; } }
-      c = 0; for (const g of Store.groups.values()) { if (c > 4) break; if (g.name.toLowerCase().includes(ql)) { add('Groups', 'groups', g.name, g.group.Type, '#/group/' + encodeURIComponent(g.name)); c++; } }
-      c = 0; for (const f of Store.findings) { if (c > 4) break; if (f.finding.toLowerCase().includes(ql)) { add('Fix list', 'fix', f.finding, f.severity + ' - ' + f.area, '#/fix/' + f.id); c++; } }
-      c = 0; for (const t of TOOLS) { if (c > 4) break; if ((t.name + ' ' + t.desc).toLowerCase().includes(ql)) { add('Toolbox', 'tools', t.name, t.desc, '#/tool/' + t.slug); c++; } }
+    if (!ql) { for (const n of NAV.flatMap(g => g.items)) add('Pages', n.icon, n.label, '', '#/' + n.id); }
+    else {
+      for (const n of NAV.flatMap(g => g.items)) if (n.label.toLowerCase().includes(ql)) add('Pages', n.icon, n.label, 'Page', '#/' + n.id);
+      let c = 0; for (const u of Store.users.values()) { if (c >= 6) break; if ((u.name + ' ' + u.upn + ' ' + ((u.user && u.user.JobTitle) || '')).toLowerCase().includes(ql)) { add('People', 'user', u.name, u.upn, '#/user/' + encodeURIComponent(u.upn)); c++; } }
+      c = 0; for (const d of Store.devices.values()) { if (c >= 4) break; if ((d.name + ' ' + d.device.User + ' ' + d.device.Model + ' ' + d.device.Serial).toLowerCase().includes(ql)) { add('Devices', 'device', d.name, d.device.Model + ' · ' + d.device.User, '#/device/' + encodeURIComponent(d.name)); c++; } }
+      c = 0; for (const a of Store.apps.values()) { if (c >= 4) break; if (a.name.toLowerCase().includes(ql)) { add('Apps', 'apps', a.name, a.reg ? 'App registration' : 'Enterprise app', '#/app/' + encodeURIComponent(a.name)); c++; } }
+      c = 0; for (const g of Store.groups.values()) { if (c >= 4) break; if (g.name.toLowerCase().includes(ql)) { add('Groups', 'groups', g.name, g.group.Type, '#/group/' + encodeURIComponent(g.name)); c++; } }
+      c = 0; for (const p of ((Store.d.caModel && Store.d.caModel.Policies) || [])) { if (c >= 3) break; if (p.Name.toLowerCase().includes(ql)) { add('Conditional Access', 'shield', p.Name, p.State, '#/insights/whatif'); c++; } }
+      c = 0; for (const f of Store.findings) { if (c >= 5) break; if ((f.finding + ' ' + f.detail).toLowerCase().includes(ql)) { add('Fix list', 'fix', f.finding, f.severity + ' · ' + f.area, '#/fix/' + f.id); c++; } }
+      c = 0; for (const t of TOOLS) { if (c >= 4) break; if ((t.name + ' ' + t.desc + ' ' + t.slug).toLowerCase().includes(ql)) { add('Toolbox', 'tools', t.name, t.desc, '#/tool/' + t.slug); c++; } }
     }
-    const cmds = [['Refresh the estate', 'refresh', { type: 'refresh' }], ['Export a report', 'export', null, '#/reports'], ['Switch theme', 'theme', 'theme'], ['Open TV mode', 'tv', null, '#/dashboards'], ['Check permissions', 'key', null, '#/permissions']];
-    for (const c of cmds) if (!q || c[0].toLowerCase().includes(ql)) out.push({ grp: 'Commands', ic: c[1], label: c[0], sub: '', cmd: c[2], hash: c[3] });
-    return out.slice(0, 40);
+    const cmds = [['Refresh the estate', 'refresh', { type: 'refresh' }], ['Export a report', 'export', null, '#/reports'], ['Switch light or dark', 'theme', 'theme'], ['Settings', 'settings', null, '#/settings'], ['Check permissions', 'key', null, '#/permissions'], ['Conditional Access What If', 'shield', null, '#/insights/whatif']];
+    for (const c of cmds) if (!ql || c[0].toLowerCase().includes(ql)) out.push({ grp: 'Commands', ic: c[1], label: c[0], sub: '', cmd: c[2], hash: c[3] });
+    return out.slice(0, 50);
   },
   sel: 0, cur: [],
   search(q) {
     this.cur = this.items(q); this.sel = 0; let grp = '';
-    $('#palRes').innerHTML = this.cur.map((it, i) => { const h = it.grp !== grp ? `<div class="grp">${esc(it.grp)}</div>` : ''; grp = it.grp; return `${h}<div class="it ${i === 0 ? 'sel' : ''}" data-i="${i}"><span class="ic">${icon(it.ic, 15)}</span><span>${esc(it.label)}</span><small>${esc(it.sub)}</small></div>`; }).join('') || '<div class="empty">No matches</div>';
+    $('#palRes').innerHTML = this.cur.map((it, i) => { const h = it.grp !== grp ? `<div class="grp">${esc(it.grp)}</div>` : ''; grp = it.grp; return `${h}<div class="it ${i === 0 ? 'sel' : ''}" data-i="${i}" role="option"><span class="ic">${icon(it.ic, 15)}</span><span>${esc(it.label)}</span><small>${esc(it.sub)}</small></div>`; }).join('') || '<div class="empty">Nothing matches. Try a name, a UPN, a device or an error.</div>';
     $$('#palRes .it').forEach(el => el.onclick = () => this.run(+el.dataset.i));
   },
-  run(i) { const it = this.cur[i]; if (!it) return; this.close(); if (it.cmd === 'theme') toggleTheme(); else if (it.cmd) { Host.send(it.cmd); toast('Refreshing'); } else if (it.hash) go(it.hash); },
+  run(i) { const it = this.cur[i]; if (!it) return; this.close(); if (it.cmd === 'theme') toggleTheme(); else if (it.cmd) Host.act(it.cmd, 'Refreshing'); else if (it.hash) go(it.hash); },
   key(e) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.sel = Math.max(0, Math.min(this.cur.length - 1, this.sel + (e.key === 'ArrowDown' ? 1 : -1))); $$('#palRes .it').forEach((el, i) => el.classList.toggle('sel', i === this.sel)); const s = $('#palRes .it.sel'); if (s) s.scrollIntoView({ block: 'nearest' }); } else if (e.key === 'Enter') this.run(this.sel); else if (e.key === 'Escape') this.close(); }
+};
+function attentionItems() {
+  const out = [];
+  for (const c of Store.rows('Changes')) if (c.Impact === 'Worse' || c.Impact === 'Review') out.push({ ic: c.Impact === 'Worse' ? 'alert' : 'eye', cls: c.Impact === 'Worse' ? 'red' : 'amber', t: c.Change, d: c.Detail || `${c.From} to ${c.To}`, go: '#/changes' });
+  for (const e of expiringItems()) if (e.d <= 14) out.push({ ic: e.ic, cls: e.d < 0 || e.d <= 7 ? 'red' : 'amber', t: `${e.t}: ${e.d < 0 ? 'expired ' + daysText(e.d) : 'expires ' + daysText(e.d)}`, d: e.k, go: e.go });
+  return out;
+}
+const Notif = {
+  toggle() { const n = $('#notif'); if (n.classList.contains('on')) { n.classList.remove('on'); return; } closeFloating(); const items = attentionItems(); n.innerHTML = `<div class="ph"><h3>Needs your attention</h3><span class="faint" style="font-size:12px">${items.length}</span></div><ul>${items.map((it, i) => `<li data-i="${i}"><span class="ico ${it.cls}">${icon(it.ic, 15)}</span><div><div>${esc(it.t)}</div><div class="t2">${esc(it.d)}</div></div></li>`).join('') || '<div class="empty">Nothing new since the last refresh</div>'}</ul>`; $$('#notif li').forEach(li => li.onclick = () => { n.classList.remove('on'); go(items[+li.dataset.i].go); }); n.classList.add('on'); }
+};
+function closeFloating() { $('#notif').classList.remove('on'); Palette.close(); Dialog.close(); }
+const Dialog = {
+  open(html, bind) { const d = $('#dialog'); d.innerHTML = html; hydrateIcons(d); $('#scrim').classList.add('on'); d.classList.add('on'); if (bind) bind(d); const f = d.querySelector('input,textarea,select,button'); if (f) f.focus(); },
+  close() { const d = $('#dialog'); if (d) d.classList.remove('on'); if (!$('#palette').classList.contains('on')) $('#scrim').classList.remove('on'); }
 };
 function toggleTheme(force) {
   const t = force || (document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   document.documentElement.dataset.theme = t; try { localStorage.setItem('aev2:theme', t); } catch (e) { }
+  const f = $('#toolFrame'); if (f) try { f.contentDocument.documentElement.dataset.theme = t; } catch (e) { }
   Host.send({ type: 'theme', theme: t });
+}
+
+// Everything that expires soon, across Apple tokens, app secrets, SAML certificates and subscriptions
+function expiringItems(limit) {
+  const out = []; limit = limit || 60;
+  for (const a of Store.rows('AppleTokens')) if (a.DaysLeft !== null && a.DaysLeft <= limit) out.push({ d: a.DaysLeft, t: a.Token, k: a.Type, ic: 'apple', go: '#/devices/apple' });
+  for (const c of Store.rows('AppCredentials')) if (c.DaysLeft !== null && c.DaysLeft >= -14 && c.DaysLeft <= limit) out.push({ d: c.DaysLeft, t: c.App, k: `App ${String(c.Type).toLowerCase()}`, ic: 'key', go: '#/app/' + encodeURIComponent(c.App) });
+  for (const s of Store.rows('SamlCertificates')) if (s.DaysLeft !== null && s.DaysLeft >= -14 && s.DaysLeft <= limit) out.push({ d: s.DaysLeft, t: s.App, k: 'SAML signing certificate', ic: 'lock', go: '#/app/' + encodeURIComponent(s.App) });
+  for (const r of Store.rows('Renewals')) if (r.DaysLeft !== null && r.DaysLeft <= limit) out.push({ d: r.DaysLeft, t: r.Subscription, k: r.Trial ? 'Trial ends' : r.Status === 'Enabled' ? 'Renews or expires' : 'In grace period', ic: 'calendar', go: '#/licences/renewals' });
+  for (const s of Store.rows('AzKeyVaultItems')) if (s.DaysLeft !== null && s.DaysLeft !== undefined && s.DaysLeft >= -14 && s.DaysLeft <= limit) out.push({ d: s.DaysLeft, t: s.Name || s.Vault, k: `Key Vault ${String(s.Kind || 'item').toLowerCase()} in ${s.Vault}`, ic: 'key', go: '#/azure/keyvault' });
+  for (const c of Store.rows('AzCommitments')) if (c.DaysLeft !== null && c.DaysLeft !== undefined && c.DaysLeft >= 0 && c.DaysLeft <= limit) out.push({ d: c.DaysLeft, t: c.Name, k: `${c.Kind} ends`, ic: 'azure', go: '#/azure/cost' });
+  return out.sort((a, b) => a.d - b.d);
 }
