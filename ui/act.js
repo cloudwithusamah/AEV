@@ -223,7 +223,7 @@ async function runLeaver(u, st) {
 function leaverPicker() {
   const users = [...Store.users.values()].filter(v => v.user && v.user.Type === 'Member');
   const likely = users.filter(v => v.user.Enabled === false && (v.user.Licences > 0)).concat(users.filter(v => v.user.Enabled !== false && v.user.DaysSinceSignIn > 60)).slice(0, 8);
-  const recent = Act.log().filter(a => a.action === 'block' || a.action === 'convertShared').slice(0, 5);
+  const seen = new Set(); const recent = Act.log().filter(a => (a.action === 'block' || a.action === 'convertShared') && !seen.has(a.target) && seen.add(a.target)).slice(0, 5);
   window.afterRender = main => { const i = $('#lv-pick', main); if (i) { i.onchange = () => { const v = i.value.trim(); if (Store.users.has(v.toLowerCase())) go('#/leaver/' + encodeURIComponent(v)); }; i.focus(); } };
   return head('Leavers', 'Everything that has to happen when someone leaves, in the right order, from one page. Pick the person to start.') +
     `<section class="panel"><div class="pb"><label class="filter big">${icon('search', 17)}<input id="lv-pick" list="lvAll" placeholder="Name or email of the person leaving"></label><datalist id="lvAll">${users.map(v => `<option value="${esc(v.upn)}">${esc(v.name)}</option>`).join('')}</datalist></div></section>
