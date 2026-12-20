@@ -17,12 +17,23 @@ $root = Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
 Get-ChildItem -Path $OutputPath -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'AEV.ps1') -Report -Demo -AcceptTerms -Format 'Json,Html,Xlsx,Board' -OutputPath $OutputPath
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'AEV.ps1') -Report -Demo -AcceptTerms -Format 'Json,Md,Html,Xlsx,Board' -OutputPath $OutputPath
 if ($LASTEXITCODE -ne 0) { throw "AEV exited with code $LASTEXITCODE" }
 
 $json = Get-ChildItem -Path $OutputPath -Filter '*.json' | Select-Object -First 1
 if (-not $json) { throw 'No JSON report was written.' }
-$m = Get-Content -Path $json.FullName -Raw | ConvertFrom-Json
+$x = Get-Content -Path $json.FullName -Raw | ConvertFrom-Json
+if ($x.schema -ne 'aev-export' -or $x.schemaVersion -ne 1) { throw "JSON export has the wrong schema: '$($x.schema)' v$($x.schemaVersion)." }
+if (-not $x.aevVersion -or -not $x.collected -or $null -eq $x.health.score) { throw 'JSON export is missing aevVersion, collected or health.' }
+if ((Get-Content -Path $json.FullName -Raw) -match '"_[A-Za-z]') { throw 'JSON export contains internal (_) fields.' }
+# Map the export back to the shape the checks below use.
+$m = [pscustomobject]@{ TenantName = $x.tenant.name; Pages = @($x.pages | ForEach-Object { [pscustomobject]@{ Name = $_.name; Sections = @($_.sections | ForEach-Object { [pscustomobject]@{ Key = $_.key; Title = $_.title; Rows = @($_.rows); Error = $_.error } }) } }) }
+foreach ($p in $x.pages) { foreach ($s in $p.sections) { if (@($s.rows).Count -ne $s.rowCount) { throw "rowCount does not match rows for $($p.name) / $($s.title)." } } }
+
+$md = Get-ChildItem -Path $OutputPath -Filter '*.md' | Select-Object -First 1
+if (-not $md) { throw 'No Markdown report was written.' }
+$mdText = Get-Content -Path $md.FullName -Raw
+if ($mdText -notmatch '(?m)^# Microsoft cloud estate report' -or $mdText -notmatch '(?m)^### Users\s*$' -or $mdText -notmatch '(?m)^\| --- \|') { throw 'Markdown report is missing its title, the Users section or tables.' }
 
 # Sections that legitimately can be empty in the demo (nothing wrong = no rows).
 $mayBeEmpty = @('DataGaps', 'Plugins', 'WhatIf', 'Compare')

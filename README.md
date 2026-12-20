@@ -76,7 +76,7 @@ Plus:
 - **Filter views, saved views, column chooser** and instant search on every table, plus compact or comfortable density.
 - **Details drawer.** Double-click any row for the full record, with **Open in portal** deep links to Entra, Intune, Azure and the M365 admin centre.
 - **Copy as PowerShell** on tables and findings: the Microsoft Graph SDK command that lists the same data.
-- **Export** any table to CSV, or the whole estate to an **HTML report, a PDF, or an Excel workbook** with every table as a sheet.
+- **Export** any table to CSV, or the whole estate to an **HTML report, a PDF, an Excel workbook** with every table as a sheet, **JSON** in a stable, versioned format for pipelines and IaC tooling, or **Markdown** for wikis and client reports.
 - **Multi-tenant switcher** in the title bar for MSPs and multi-tenant organisations.
 - **Actions:** a remediation tracker with owners, due dates and tickets, plus a risk register for findings you choose to accept.
 - **Portfolio:** every tenant you manage on one screen, with side-by-side comparison and baseline drift.
@@ -217,7 +217,7 @@ Run AEV without the window to produce reports on a schedule:
     -Format Html,Pdf -MailTo it-leadership@contoso.com -MailFrom reports@contoso.com
 ```
 
-Formats: `Html`, `Pdf` (uses Microsoft Edge), `Xlsx`, `Csv` (one file per table), `Json`. Each run also saves a snapshot, so change tracking keeps working. For app-only setup see [docs/PERMISSIONS.md](docs/PERMISSIONS.md#unattended-reports-app-only).
+Formats: `Html`, `Pdf` (uses Microsoft Edge), `Xlsx`, `Csv` (one file per table), `Json` (stable, versioned `aev-export` format for pipelines), `Md` (Markdown, every table in one document), `Board` and `JsonRaw` (AEV's internal model; can change between releases). Each run also saves a snapshot, so change tracking keeps working. For app-only setup see [docs/PERMISSIONS.md](docs/PERMISSIONS.md#unattended-reports-app-only).
 
 ## Settings
 

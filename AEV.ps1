@@ -55,7 +55,9 @@
     Run without the UI: collect, write reports to -OutputPath (default Documents\AEV Reports) and exit.
 
 .PARAMETER Format
-    Report formats for -Report: Html, Pdf (needs Microsoft Edge), Xlsx, Csv, Json. Default Html.
+    Report formats for -Report: Html, Pdf (needs Microsoft Edge), Xlsx, Csv, Json, Md, Board. Default Html.
+    Json is a stable, versioned format (schema 'aev-export') for pipelines. JsonRaw writes AEV's internal
+    model as before; its structure can change between releases.
 
 .PARAMETER CertificateThumbprint
     App-only sign-in for -Report using a certificate in your certificate store. Needs -TenantId and -ClientId,
@@ -123,7 +125,7 @@ if ($Report -and $Host.Name -like '*PS2EXE*') {
 
 # Accept "-Format Html,Pdf" and "-MailTo a@x,b@y" as one argument (how Task Scheduler passes them).
 $Format = @($Format | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ })
-foreach ($fx in $Format) { if ($fx -notin 'Html', 'Pdf', 'Xlsx', 'Csv', 'Json', 'Board') { Write-Error "Unknown -Format '$fx'. Use Html, Pdf, Xlsx, Csv, Json or Board."; return } }
+foreach ($fx in $Format) { if ($fx -notin 'Html', 'Pdf', 'Xlsx', 'Csv', 'Json', 'JsonRaw', 'Md', 'Board') { Write-Error "Unknown -Format '$fx'. Use Html, Pdf, Xlsx, Csv, Json, JsonRaw, Md or Board."; return } }
 if ($MailTo) { $MailTo = @($MailTo | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 $SelfPath = if ($PSCommandPath) { $PSCommandPath } else { [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName }
 
@@ -151,7 +153,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.8'
+$AppVersion  = '1.4.9'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -2994,7 +2996,7 @@ $CollectorScript = {
                         [pscustomobject]@{ Name = $_.displayName; State = "$($_.state)"
                             IncUsers = @($c.users.includeUsers); ExcUsers = @($c.users.excludeUsers); IncGroups = @($c.users.includeGroups); ExcGroups = @($c.users.excludeGroups); IncRoles = @($c.users.includeRoles); ExcRoles = @($c.users.excludeRoles)
                             Apps = @($c.applications.includeApplications | Where-Object { $_ }); ExcApps = @($c.applications.excludeApplications | Where-Object { $_ }); Platforms = @($c.platforms.includePlatforms | Where-Object { $_ }); ExcPlatforms = @($c.platforms.excludePlatforms | Where-Object { $_ }); ClientApps = @($c.clientAppTypes | Where-Object { $_ })
-                            Locations = $(if ($c.locations) { @($c.locations.includeLocations) } else { @() })
+                            Locations = @($c.locations.includeLocations | Where-Object { $_ })
                             Grant = @($_.grantControls.builtInControls | Where-Object { $_ }); Operator = "$($_.grantControls.operator)"; Strength = "$($_.grantControls.authenticationStrength.displayName)"
                             Session = $(if ($_.sessionControls.signInFrequency) { "Sign-in every $($_.sessionControls.signInFrequency.value) $($_.sessionControls.signInFrequency.type)" } else { '' }) }
                     })
@@ -3758,6 +3760,124 @@ $($sectionsHtml -join "`n")
 function Get-SafeFileName { param([string]$Text) (($Text -replace '[^\w\-]+', '-').Trim('-')) }
 
 # ---------------------------------------------------------------------------------------------
+# JSON and Markdown export
+# The JSON is a stable, versioned format (aev-export, schemaVersion 1) for pipelines and IaC
+# tooling: tenant and run details at the top, then every page and table AEV shows. Internal
+# fields (names starting with _) are left out. -Format JsonRaw still writes the internal model.
+# ---------------------------------------------------------------------------------------------
+$AevExportSchemaVersion = 1
+function ConvertTo-AevExportValue {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) { return $Value.ToString('o') }
+    if ($Value -is [datetimeoffset]) { return $Value.ToString('o') }
+    if ($Value -is [enum]) { return "$Value" }
+    if ($Value -is [string] -or $Value -is [bool] -or $Value -is [ValueType]) { return $Value }
+    if ($Value -is [System.Collections.IDictionary]) { $o = [ordered]@{}; foreach ($k in @($Value.Keys)) { if ("$k" -notlike '_*') { $o["$k"] = ConvertTo-AevExportValue $Value[$k] } }; return $o }
+    if ($Value -is [System.Collections.IEnumerable]) { return , @(foreach ($v in $Value) { ConvertTo-AevExportValue $v }) }
+    $o = [ordered]@{}
+    foreach ($pr in $Value.PSObject.Properties) { if ($pr.Name -notlike '_*') { $o[$pr.Name] = ConvertTo-AevExportValue $pr.Value } }
+    $o
+}
+function ConvertTo-AevExportRow {
+    param($Row)
+    $o = [ordered]@{}
+    foreach ($pr in $Row.PSObject.Properties) { if ($pr.Name -notlike '_*') { $o[$pr.Name] = ConvertTo-AevExportValue $pr.Value } }
+    $o
+}
+function ConvertTo-AevExportObject {
+    param($Model)
+    $m = $Model
+    $overview = $m.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
+    [ordered]@{
+        schema        = 'aev-export'
+        schemaVersion = $AevExportSchemaVersion
+        aevVersion    = $AppVersion
+        generated     = (Get-Date).ToUniversalTime().ToString('o')
+        collected     = $(if ($m.Collected) { ([datetime]$m.Collected).ToUniversalTime().ToString('o') } else { $null })
+        collectedBy   = "$($m.Account)"
+        demo          = [bool]$m.IsDemo
+        tenant        = [ordered]@{ name = "$($m.TenantName)"; id = "$($m.TenantId)"; domain = "$($m.Domain)" }
+        health        = [ordered]@{ score = $m.Health.Score; high = $m.Health.High; medium = $m.Health.Medium; low = $m.Health.Low }
+        overview      = @(foreach ($t in @($overview.Tiles | Where-Object { $_ })) { [ordered]@{ title = "$($t.Title)"; value = "$($t.Value)"; detail = "$($t.Sub)"; state = "$($t.State)" } })
+        pages         = @(foreach ($pg in @($m.Pages)) {
+                [ordered]@{
+                    name     = "$($pg.Name)"
+                    subtitle = "$($pg.Subtitle)"
+                    sections = @(foreach ($sec in @($pg.Sections | Where-Object { $_ })) {
+                            $rows = @($sec.Rows | Where-Object { $null -ne $_ })
+                            [ordered]@{
+                                key         = "$($sec.Key)"
+                                title       = "$($sec.Title)"
+                                description = "$($sec.Description)"
+                                error       = $(if ($sec.Error) { "$($sec.Error)" } else { $null })
+                                rowCount    = $rows.Count
+                                rows        = @(foreach ($r in $rows) { ConvertTo-AevExportRow $r })
+                            }
+                        })
+                }
+            })
+    }
+}
+function ConvertTo-AevJson {
+    param($Model)
+    ConvertTo-AevExportObject $Model | ConvertTo-Json -Depth 12
+}
+function ConvertTo-MarkdownCell {
+    param($Value)
+    $t = if ($null -eq $Value) { '' }
+    elseif ($Value -is [datetime]) { $Value.ToString('yyyy-MM-dd HH:mm') }
+    elseif ($Value -is [string]) { $Value }
+    elseif ($Value -is [System.Collections.IEnumerable] -and -not ($Value -is [System.Collections.IDictionary])) { (@($Value) | ForEach-Object { "$_" }) -join ', ' }
+    else { "$Value" }
+    $t = $t -replace '\\', '\\' -replace '\|', '\|' -replace '\r?\n', '<br>'
+    $t.Trim()
+}
+function ConvertTo-MarkdownTable {
+    param($Rows)
+    $rows = @($Rows | Where-Object { $null -ne $_ })
+    if (-not $rows.Count) { return '_None._' }
+    $props = New-Object System.Collections.Generic.List[string]
+    foreach ($r in $rows) { foreach ($pr in $r.PSObject.Properties) { if ($pr.Name -notlike '_*' -and -not $props.Contains($pr.Name)) { $props.Add($pr.Name) } } }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('| ' + (($props | ForEach-Object { ConvertTo-MarkdownCell $_ }) -join ' | ') + ' |')
+    [void]$sb.AppendLine('|' + (($props | ForEach-Object { ' --- ' }) -join '|') + '|')
+    foreach ($r in $rows) { [void]$sb.AppendLine('| ' + (($props | ForEach-Object { ConvertTo-MarkdownCell $r.$_ }) -join ' | ') + ' |') }
+    $sb.ToString().TrimEnd()
+}
+function ConvertTo-AevMarkdown {
+    param($Model)
+    $m = $Model
+    $nl = "`n"
+    $sb = New-Object System.Text.StringBuilder
+    $overview = $m.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
+    $collected = if ($m.Collected) { ([datetime]$m.Collected).ToString('d MMMM yyyy, HH:mm') } else { '' }
+    [void]$sb.Append("# Microsoft cloud estate report: $(ConvertTo-MarkdownCell $m.TenantName)$nl$nl")
+    [void]$sb.Append("| | |$nl| --- | --- |$nl")
+    [void]$sb.Append("| Tenant | $(ConvertTo-MarkdownCell $m.TenantName) |$nl| Domain | $(ConvertTo-MarkdownCell $m.Domain) |$nl| Tenant ID | $(ConvertTo-MarkdownCell $m.TenantId) |$nl")
+    [void]$sb.Append("| Collected | $collected |$nl| Collected by | $(ConvertTo-MarkdownCell $m.Account) |$nl| AEV version | $AppVersion |$nl")
+    [void]$sb.Append("| Health score | $($m.Health.Score) ($($m.Health.High) high, $($m.Health.Medium) medium, $($m.Health.Low) low) |$nl$nl")
+    $tiles = @($overview.Tiles | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Metric = $_.Title; Value = $_.Value; Detail = $_.Sub } })
+    if ($tiles.Count) { [void]$sb.Append("## Summary$nl$nl$(ConvertTo-MarkdownTable $tiles)$nl$nl") }
+    $pages = @($m.Pages | Where-Object { @($_.Sections | Where-Object { $_ }).Count })
+    [void]$sb.Append("## Contents$nl$nl")
+    foreach ($pg in $pages) { $anchor = ("$($pg.Name)".ToLower() -replace '[^a-z0-9 \-]', '' -replace ' ', '-'); [void]$sb.Append("- [$($pg.Name)](#$anchor)$nl") }
+    [void]$sb.Append($nl)
+    foreach ($pg in $pages) {
+        [void]$sb.Append("## $($pg.Name)$nl$nl")
+        if ($pg.Subtitle) { [void]$sb.Append("_$(ConvertTo-MarkdownCell $pg.Subtitle)_$nl$nl") }
+        foreach ($sec in @($pg.Sections | Where-Object { $_ })) {
+            [void]$sb.Append("### $(ConvertTo-MarkdownCell $sec.Title)$nl$nl")
+            if ($sec.Description) { [void]$sb.Append("$(ConvertTo-MarkdownCell $sec.Description)$nl$nl") }
+            if ($sec.Error) { [void]$sb.Append("> **Data gap:** $(ConvertTo-MarkdownCell $sec.Error)$nl$nl") }
+            [void]$sb.Append("$(ConvertTo-MarkdownTable $sec.Rows)$nl$nl")
+        }
+    }
+    [void]$sb.Append("---${nl}${nl}_Generated by AEV - Azure Estate Viewer $AppVersion. Read-only snapshot; figures reflect the permissions of the account that ran it._$nl")
+    $sb.ToString()
+}
+
+# ---------------------------------------------------------------------------------------------
 # Excel export: a dependency-free .xlsx writer (Office Open XML, inline strings)
 # ---------------------------------------------------------------------------------------------
 function ConvertTo-XmlText {
@@ -4026,7 +4146,9 @@ function Invoke-AevHeadless {
             'Html' { [IO.File]::WriteAllText("$base.html", $html, ([Text.UTF8Encoding]::new($false))); $written.Add("$base.html") }
             'Pdf' { try { Export-AevPdf $html "$base.pdf"; $written.Add("$base.pdf") } catch { Write-Warning "$($_.Exception.Message) The HTML report was saved instead."; if (-not (Test-Path "$base.html")) { [IO.File]::WriteAllText("$base.html", $html, ([Text.UTF8Encoding]::new($false))); $written.Add("$base.html") } } }
             'Xlsx' { Export-AevXlsx $m "$base.xlsx"; $written.Add("$base.xlsx") }
-            'Json' { $m | ConvertTo-Json -Depth 8 | Set-Content -Path "$base.json" -Encoding UTF8; $written.Add("$base.json") }
+            'Json' { [IO.File]::WriteAllText("$base.json", (ConvertTo-AevJson $m), ([Text.UTF8Encoding]::new($false))); $written.Add("$base.json") }
+            'JsonRaw' { $m | ConvertTo-Json -Depth 8 | Set-Content -Path "$base-raw.json" -Encoding UTF8; $written.Add("$base-raw.json") }
+            'Md' { [IO.File]::WriteAllText("$base.md", (ConvertTo-AevMarkdown $m), ([Text.UTF8Encoding]::new($false))); $written.Add("$base.md") }
             'Board' {
                 $bh = Add-AevBranding (ConvertTo-AevBoardHtml $m)
                 [IO.File]::WriteAllText("$base-board.html", $bh, ([Text.UTF8Encoding]::new($false)))
@@ -6758,7 +6880,7 @@ function New-PageHeader {
     }
     $export = New-ButtonWithIcon 0xEDE1 'Export' 'StandardButton'
     $export.Margin = (New-Thickness 8 0 0 0)
-    $export.ToolTip = 'Export a report: HTML, PDF or Excel'
+    $export.ToolTip = 'Export a report: HTML, PDF, Excel, JSON or Markdown'
     $export.Add_Click({ Show-ExportMenu $this })
     [void]$cmds.Children.Add($export)
     [void]$head.Children.Add($cmds)
@@ -7606,7 +7728,7 @@ function Show-PinnedTilesDialog {
 function Show-ExportMenu {
     param($Button)
     $menu = [Windows.Controls.ContextMenu]::new()
-    foreach ($opt in @(@{ H = 'HTML report (.html)'; F = 'Html' }, @{ H = 'PDF report (.pdf)'; F = 'Pdf' }, @{ H = 'Excel workbook, every table (.xlsx)'; F = 'Xlsx' }, @{ H = 'Board one-pager (.pdf)'; F = 'Board' })) {
+    foreach ($opt in @(@{ H = 'HTML report (.html)'; F = 'Html' }, @{ H = 'PDF report (.pdf)'; F = 'Pdf' }, @{ H = 'Excel workbook, every table (.xlsx)'; F = 'Xlsx' }, @{ H = 'Board one-pager (.pdf)'; F = 'Board' }, @{ H = 'JSON data, every table (.json)'; F = 'Json' }, @{ H = 'Markdown report, every table (.md)'; F = 'Md' })) {
         $mi = [Windows.Controls.MenuItem]::new()
         $mi.Header = $opt.H; $mi.Tag = $opt.F
         $mi.Add_Click({ try { Export-Report ([string]$this.Tag) } catch { Show-Error $_ } })
@@ -7617,12 +7739,12 @@ function Show-ExportMenu {
     $menu.IsOpen = $true
 }
 function Export-Report {
-    param([ValidateSet('Html', 'Pdf', 'Xlsx', 'Board')][string]$Kind)
+    param([ValidateSet('Html', 'Pdf', 'Xlsx', 'Board', 'Json', 'Md')][string]$Kind)
     if (-not $script:Model) { return }
     $m = $script:Model
-    $ext = @{ Html = 'html'; Pdf = 'pdf'; Xlsx = 'xlsx'; Board = 'pdf' }[$Kind]
+    $ext = @{ Html = 'html'; Pdf = 'pdf'; Xlsx = 'xlsx'; Board = 'pdf'; Json = 'json'; Md = 'md' }[$Kind]
     $dlg = [Microsoft.Win32.SaveFileDialog]::new()
-    $dlg.Filter = @{ Html = 'HTML report (*.html)|*.html'; Pdf = 'PDF document (*.pdf)|*.pdf'; Xlsx = 'Excel workbook (*.xlsx)|*.xlsx'; Board = 'PDF document (*.pdf)|*.pdf' }[$Kind]
+    $dlg.Filter = @{ Html = 'HTML report (*.html)|*.html'; Pdf = 'PDF document (*.pdf)|*.pdf'; Xlsx = 'Excel workbook (*.xlsx)|*.xlsx'; Board = 'PDF document (*.pdf)|*.pdf'; Json = 'JSON data (*.json)|*.json'; Md = 'Markdown (*.md)|*.md' }[$Kind]
     $dlg.FileName = ('AEV-{0}-{1}{3}.{2}' -f (Get-SafeFileName $m.TenantName), (Get-Date -Format 'yyyyMMdd-HHmm'), $ext, $(if ($Kind -eq 'Board') { '-board' } else { '' }))
     $dlg.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')
     if (-not $dlg.ShowDialog($Window)) { return }
@@ -7631,6 +7753,8 @@ function Export-Report {
         switch ($Kind) {
             'Html' { [IO.File]::WriteAllText($dlg.FileName, (Add-AevBranding (ConvertTo-AevReportHtml $m)), ([Text.UTF8Encoding]::new($false))) }
             'Xlsx' { Export-AevXlsx $m $dlg.FileName }
+            'Json' { [IO.File]::WriteAllText($dlg.FileName, (ConvertTo-AevJson $m), ([Text.UTF8Encoding]::new($false))) }
+            'Md' { [IO.File]::WriteAllText($dlg.FileName, (ConvertTo-AevMarkdown $m), ([Text.UTF8Encoding]::new($false))) }
             default {
                 $isBoard = ($Kind -eq 'Board')
                 Show-Toast $(if ($isBoard) { 'Creating board summary...' } else { 'Creating PDF...' }) 'Info'; $Window.Dispatcher.Invoke([action] {}, 'Background')
@@ -10753,7 +10877,7 @@ function Get-PaletteCommands {
         & $add 'Share dashboard as a web page' 'Interactive HTML anyone can open' { Export-DashboardHtml }
         & $add 'Expiring credentials report' 'Secrets and certificates only' { Export-CredentialReport }
         & $add 'Export action tracker' 'Owners, due dates and accepted risks as CSV' { Export-ActionTracker }
-        & $add 'Export report' 'HTML, PDF, Excel or board summary' { Show-ExportMenu }
+        & $add 'Export report' 'HTML, PDF, Excel, JSON, Markdown or board summary' { Show-ExportMenu }
         & $add 'Switch tenant' 'Saved tenants and sign-in' { Show-TenantMenu }
     }
     & $add 'Check my setup' 'Modules, permissions, network - and copy diagnostics' { Show-SetupCheck }
