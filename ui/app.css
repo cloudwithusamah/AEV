@@ -58,8 +58,8 @@ svg { flex: none; }
 .app { display: grid; grid-template-rows: var(--top) 1fr; grid-template-columns: var(--side) 1fr; height: 100vh; }
 .titlebar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding-left: 14px; user-select: none; }
 .brand { display: flex; align-items: center; gap: 10px; width: calc(var(--side) - 14px); }
-.logo { width: 24px; height: 24px; border-radius: 7px; background: var(--brand); display: grid; place-items: center; }
-.logo svg { width: 15px; height: 15px; }
+.logo { width: 24px; height: 24px; border-radius: 5.25px; background: var(--brand); display: grid; place-items: center; }
+.logo svg { width: 100%; height: 100%; }
 .brand .name { font-weight: 600; font-size: 13px; }
 .brand .ver { font-size: 11px; color: var(--ink-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
 .search { flex: 0 1 560px; display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 8px 0 11px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--ink-3); cursor: text; font-size: 13px; }
@@ -442,8 +442,7 @@ pre.code .k { color: #7EB6FF; } pre.code .s { color: #96E0B0; } pre.code .c { co
 .app.bare .main { grid-column: 1 / -1; border-left: 0; border-top-left-radius: 0; }
 .app.bare .search { visibility: hidden; }
 .app.bare #refreshBtn, .app.bare #bellBtn, .app.bare #settingsBtn { display: none; }
-.logo.big { width: 76px; height: 76px; border-radius: 22px; margin: 0 auto 24px; }
-.logo.big svg { width: 42px; height: 42px; }
+.logo.big { width: 76px; height: 76px; border-radius: 16.6px; margin: 0 auto 24px; }
 .w-card h1 { font-family: var(--display); font-size: 32px; font-weight: 600; letter-spacing: -.5px; margin: 0 0 10px; }
 .w-card p { color: var(--ink-2); font-size: 15px; margin: 0 0 24px; }
 .w-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
