@@ -2,6 +2,19 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.9] - 2026-12-20
+
+### Added
+- **JSON and Markdown export** ([#21](https://github.com/cloudwithusamah/AEV/issues/21)). Both are in the app's Export menu and available headless as `-Format Json` and `-Format Md`.
+  - **JSON is now a stable, versioned format** (`"schema": "aev-export"`, `"schemaVersion": 1`) for pipelines, IaC tooling and your own reports. Tenant, collection time, AEV version and health score sit at the top, then every page and table AEV shows, each with a key, title, row count and any data gap. Internal fields are left out and dates are ISO 8601. New fields may be added in later versions, but existing ones won't be renamed or removed without a new schema version.
+  - **Markdown** writes one document with a summary, a contents list and a table for every section, so it drops straight into a wiki, a repo or a client report.
+  - `-Format JsonRaw` still writes AEV's internal model, as `-Format Json` did before, for anyone relying on it. Its structure can change between releases.
+
+### Fixed
+- **Conditional Access What If showed "Depends on sign-in location" for policies with no location condition** ([#26](https://github.com/cloudwithusamah/AEV/issues/26)). An empty location list was read as one blank location, so these policies were marked as depending on location instead of applying. Blank entries are now dropped, as for the other conditions.
+
+Thanks to @peshke for reporting #26 with the cause and fix, and to @duffvader5 for the export request.
+
 ## [1.4.8] - 2026-12-15
 
 ### Fixed
