@@ -1,0 +1,22 @@
+{
+  "tool": "azureblog-app-permissions",
+  "version": 1,
+  "generated": "2026-10-09T09:00:00",
+  "sample": true,
+  "apps": [
+    { "name": "Contoso Mail Archiver", "appId": "11111111-1111-1111-1111-111111111111", "type": "Application", "enabled": true, "publisher": "", "owner": "external",
+      "app": [ { "r": "Office 365 Exchange Online", "p": "full_access_as_app" }, { "r": "Microsoft Graph", "p": "Mail.ReadWrite" } ], "delegated": [] },
+    { "name": "HR Sync Service", "appId": "22222222-2222-2222-2222-222222222222", "type": "Application", "enabled": true, "publisher": "", "owner": "this tenant",
+      "app": [ { "r": "Microsoft Graph", "p": "Directory.ReadWrite.All" }, { "r": "Microsoft Graph", "p": "User.ReadWrite.All" } ], "delegated": [] },
+    { "name": "Old Automation Script", "appId": "33333333-3333-3333-3333-333333333333", "type": "Application", "enabled": false, "publisher": "", "owner": "this tenant",
+      "app": [ { "r": "Microsoft Graph", "p": "RoleManagement.ReadWrite.Directory" } ], "delegated": [] },
+    { "name": "Fabrikam Intranet", "appId": "44444444-4444-4444-4444-444444444444", "type": "Application", "enabled": true, "publisher": "Fabrikam Ltd", "owner": "external",
+      "app": [ { "r": "Microsoft Graph", "p": "Sites.Read.All" } ], "delegated": [ { "r": "Microsoft Graph", "p": "User.Read", "c": "AllPrincipals", "n": 1 }, { "r": "Microsoft Graph", "p": "Files.Read.All", "c": "AllPrincipals", "n": 1 } ] },
+    { "name": "Meeting Notes App", "appId": "55555555-5555-5555-5555-555555555555", "type": "Application", "enabled": true, "publisher": "", "owner": "external",
+      "app": [], "delegated": [ { "r": "Microsoft Graph", "p": "Mail.Read", "c": "Principal", "n": 14 }, { "r": "Microsoft Graph", "p": "Calendars.ReadWrite", "c": "Principal", "n": 14 }, { "r": "Microsoft Graph", "p": "offline_access", "c": "Principal", "n": 14 } ] },
+    { "name": "Reporting Dashboard", "appId": "66666666-6666-6666-6666-666666666666", "type": "Application", "enabled": true, "publisher": "", "owner": "this tenant",
+      "app": [ { "r": "Microsoft Graph", "p": "Reports.Read.All" }, { "r": "Microsoft Graph", "p": "AuditLog.Read.All" } ], "delegated": [] },
+    { "name": "Single sign-on: Expenses", "appId": "77777777-7777-7777-7777-777777777777", "type": "Application", "enabled": true, "publisher": "Northwind Traders", "owner": "external",
+      "app": [], "delegated": [ { "r": "Microsoft Graph", "p": "User.Read", "c": "AllPrincipals", "n": 1 }, { "r": "Microsoft Graph", "p": "openid", "c": "AllPrincipals", "n": 1 } ] }
+  ]
+}

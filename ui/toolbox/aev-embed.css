@@ -1,0 +1,7 @@
+/* Tool pages inside AEV: no site header, footer, tab bar or site search */
+header.mast, footer.foot, nav.tabbar, .bmc-fab, #palette, #help, #progress { display: none !important; }
+body { padding-top: 0 !important; background: transparent !important; }
+main#main { padding-top: 12px !important; }
+.tool-hero .kicker { display: none !important; }
+a.back, .page-head.tool-hero, .tool-hero { display: none !important; }
+.narrow.tool { margin-top: 0 !important; }

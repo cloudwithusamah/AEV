@@ -2,6 +2,27 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2027-01-15 (unreleased)
+
+### Added
+- **A new interface.** Fix, Explore and Track replace the flat list of 19 pages. Drawn with HTML in Microsoft Edge WebView2 inside the same app; `-ClassicUI` (or a missing WebView2 runtime) opens the 1.x interface.
+  - **Today**: health score, what to fix next, what expires in the next 45 days, what changed, money and Copilot readiness.
+  - **Fix list**: every finding with owner, due date, status, accepted risk, why it matters, how to fix it, PowerShell and framework tags.
+  - **360° pages** for every user, device, app and group, with the Conditional Access policies that apply to each person.
+  - **Changes** with a time slider across snapshots, **Frameworks**, **Reports**, **Permissions** and a command palette (Ctrl+K) that searches everything.
+- **Toolbox**: 35 azureblog.co.uk tools running offline. The Conditional Access matrix, secret expiry checker, dynamic group tester, SKU lookup, email security check and change request writer open pre-filled with the tenant's data.
+- **Apple push certificate, ABM and VPP token expiry**, with findings when they expire or are within 30 days.
+- **Licence renewal calendar** from directory subscriptions: renewals, trials ending, grace and suspended.
+- **SPF, DKIM and DMARC** for every email domain, looked up with the PC's own DNS resolver.
+- **Oversharing report**: Anyone and organisation-wide links on the first 50 sites, by site, with sensitive sites flagged. Needs `Sites.Read.All`.
+- **Unused admin rights and dormant apps**: roles held by people who have not signed in for 90 days, eligible roles never activated, standing access to top-tier roles, and powerful apps with no sign-ins.
+- **Copilot readiness score** from oversharing, sharing settings, sensitivity labels, stale accounts, licence targeting and guest access.
+- **Frameworks**: checks mapped to Cyber Essentials, CISA SCuBA and Microsoft Zero Trust as well as CIS, with a Cyber Essentials evidence pack.
+- JSON export schema 2 adds findings with guidance, snapshot history and the Conditional Access model.
+
+### Fixed
+- App registration audience showed as "Azure ADMy Org"; it now reads Single tenant, Multitenant and so on.
+
 ## [1.4.9] - 2026-12-20
 
 ### Added

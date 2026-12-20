@@ -47,6 +47,9 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item $exe $stage
 foreach ($f in 'LICENSE', 'TERMS.md', 'PRIVACY.md', 'CHANGELOG.md') { Copy-Item (Join-Path $root $f) $stage }
 Copy-Item (Join-Path $PSScriptRoot 'Assets') (Join-Path $stage 'Assets') -Recurse
+# 2.0 interface: the ui folder and the WebView2 SDK files (build\Get-WebView2.ps1)
+Copy-Item (Join-Path $root 'ui') (Join-Path $stage 'ui') -Recurse
+Copy-Item (Join-Path $root 'lib') (Join-Path $stage 'lib') -Recurse
 
 # The modules AEV would otherwise install from the PowerShell Gallery on first use.
 $mods = Join-Path $stage 'Modules'

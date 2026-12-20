@@ -22,6 +22,8 @@ if (Test-Path (Join-Path $dist 'AEV.exe')) { Copy-Item (Join-Path $dist 'AEV.exe
 Copy-Item (Join-Path $root 'docs') (Join-Path $stage 'docs') -Recurse
 Copy-Item (Join-Path $root 'checks') (Join-Path $stage 'checks') -Recurse
 Copy-Item (Join-Path $root 'assets') (Join-Path $stage 'assets') -Recurse
+Copy-Item (Join-Path $root 'ui') (Join-Path $stage 'ui') -Recurse
+Copy-Item (Join-Path $root 'lib') (Join-Path $stage 'lib') -Recurse
 
 $demo = Join-Path $root 'out\demo'
 if (Test-Path $demo) {

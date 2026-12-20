@@ -145,3 +145,14 @@ jobs:
           name: aev-store-screenshots
           path: out/store/shots/store-*.png
           if-no-files-found: ignore
+
+  ui-smoke:
+    # 2.0 interface: every page on the demo data, light and dark, no script errors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
+      - run: node tests/ui-smoke.js

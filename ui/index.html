@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; connect-src 'self'; font-src 'self'">
+<title>AEV - Azure Estate Viewer</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="titlebar" id="titlebar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="M3 12.5 8 3l5 9.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.2 9.2h5.6" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+      <div class="name">AEV<span>Azure Estate Viewer</span></div>
+    </div>
+    <div class="search" id="searchBox" role="button" tabindex="0" aria-label="Search everything (Ctrl+K)">
+      <span data-icon="search"></span><span>Search people, devices, apps, policies and commands</span><span class="kbd">Ctrl K</span>
+    </div>
+    <div class="title-actions">
+      <div class="tenant-pill" id="tenantPill" title="Switch tenant" style="visibility:hidden"><div class="av" id="tenantAv">HG</div><div><b id="tenantName">Loading</b><small id="tenantSub"></small></div></div>
+      <button class="icon-btn" id="themeBtn" title="Light or dark theme" aria-label="Switch theme"><span data-icon="theme"></span></button>
+      <button class="icon-btn" id="bellBtn" title="Notifications" aria-label="Notifications"><span data-icon="bell"></span></button>
+      <div class="winbtns" id="winbtns">
+        <button aria-label="Minimise" data-win="min"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+        <button aria-label="Maximise" data-win="max"><svg width="10" height="10" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor"/></svg></button>
+        <button aria-label="Close" class="close" data-win="close"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0 0 10" stroke="currentColor"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <nav class="sidebar" id="sidebar" aria-label="Main"></nav>
+  <main class="main" id="main" tabindex="-1"><div class="loading" id="loading">Loading your estate...</div></main>
+</div>
+<div class="scrim" id="scrim"></div>
+<div class="palette" id="palette" role="dialog" aria-label="Search everything">
+  <div class="pin"><span data-icon="search"></span><input id="palInput" placeholder="Search people, devices, apps, groups, policies, pages and commands" autocomplete="off"><span class="kbd">Esc</span></div>
+  <div class="res" id="palRes"></div>
+</div>
+<script src="core.js"></script>
+<script src="pages.js"></script>
+<script src="toolbox.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>

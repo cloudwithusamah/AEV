@@ -23,8 +23,10 @@ if ($LASTEXITCODE -ne 0) { throw "AEV exited with code $LASTEXITCODE" }
 $json = Get-ChildItem -Path $OutputPath -Filter '*.json' | Select-Object -First 1
 if (-not $json) { throw 'No JSON report was written.' }
 $x = Get-Content -Path $json.FullName -Raw | ConvertFrom-Json
-if ($x.schema -ne 'aev-export' -or $x.schemaVersion -ne 1) { throw "JSON export has the wrong schema: '$($x.schema)' v$($x.schemaVersion)." }
+if ($x.schema -ne 'aev-export' -or $x.schemaVersion -ne 2) { throw "JSON export has the wrong schema: '$($x.schema)' v$($x.schemaVersion)." }
 if (-not $x.aevVersion -or -not $x.collected -or $null -eq $x.health.score) { throw 'JSON export is missing aevVersion, collected or health.' }
+if (@($x.findings).Count -lt 20 -or -not $x.findings[0].why) { throw 'JSON export is missing findings with guidance (schema 2).' }
+foreach ($k in 'AppleTokens', 'Renewals', 'EmailAuth', 'OversharingSites', 'SharingLinks', 'UnusedAdmins', 'DormantApps', 'CopilotReadiness', 'Frameworks', 'CyberEssentials', 'Scuba', 'ZeroTrust') { if (-not @($x.pages.sections | Where-Object { $_.key -eq $k -and $_.rowCount -gt 0 }).Count) { throw "2.0 section $k is missing or empty in the demo." } }
 if ((Get-Content -Path $json.FullName -Raw) -match '"_[A-Za-z]') { throw 'JSON export contains internal (_) fields.' }
 # Map the export back to the shape the checks below use.
 $m = [pscustomobject]@{ TenantName = $x.tenant.name; Pages = @($x.pages | ForEach-Object { [pscustomobject]@{ Name = $_.name; Sections = @($_.sections | ForEach-Object { [pscustomobject]@{ Key = $_.key; Title = $_.title; Rows = @($_.rows); Error = $_.error } }) } }) }

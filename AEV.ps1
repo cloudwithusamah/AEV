@@ -110,7 +110,8 @@ param(
     [switch]$AcceptTerms,
     [switch]$ManagedIdentity,
     [switch]$SelfTest,
-    [ValidateSet('All', 'Credentials')][string]$Only = 'All'
+    [ValidateSet('All', 'Credentials')][string]$Only = 'All',
+    [switch]$ClassicUI
 )
 
 # Packaged .exe without a console (ps2exe -noConsole) turns console output into message boxes, which would
@@ -153,7 +154,7 @@ function Get-AevRealPath {
 
 $AppName     = 'AEV'
 $AppFullName = 'Azure Estate Viewer'
-$AppVersion  = '1.4.9'
+$AppVersion  = '2.0.0'
 $RepoUrl     = 'https://github.com/cloudwithusamah/AEV'   # set before publishing
 
 # ---------------------------------------------------------------------------------------------
@@ -290,6 +291,7 @@ $Scopes = @(
     'ServiceHealth.Read.All'
     'ServiceMessage.Read.All'
     'SharePointTenantSettings.Read.All'
+    'Sites.Read.All'
     'DeviceManagementServiceConfig.Read.All'
     'DeviceManagementApps.Read.All'
     'ThreatHunting.Read.All'
@@ -1118,6 +1120,42 @@ $CollectorScript = {
         foreach ($f in $fwd) { $D.Rules["$($f[0].id)"] = @([pscustomobject]@{ displayName = $f[1]; isEnabled = $true; actions = [pscustomobject]@{ forwardTo = @([pscustomobject]@{ emailAddress = [pscustomobject]@{ address = "$($f[0].givenName.ToLower())@$($f[2])" } }); redirectTo = @(); forwardAsAttachmentTo = @() } }) }
         $D.Alerts = @($D.Alerts) + @([pscustomobject]@{ title = 'DLP policy match: client data shared externally'; severity = 'medium'; status = 'new'; serviceSource = 'dataLossPrevention'; category = 'Exfiltration'; createdDateTime = (Iso 1.5); lastUpdateDateTime = (Iso 1.5); assignedTo = $null; alertWebUrl = 'https://purview.microsoft.com' })
         $D.Me = [pscustomobject]@{ displayName = $me.displayName; givenName = 'Alex'; userPrincipalName = $me.userPrincipalName }
+        # ---- 2.0 demo data: Apple tokens, subscriptions, sharing links, DNS ----------------------
+        $D.Apns = [pscustomobject]@{ appleIdentifier = "it-mdm@$dom"; topicIdentifier = 'com.apple.mgmt.External.4c1f0e2a'; expirationDateTime = (Iso -23); lastModifiedDateTime = (Iso 342); certificateSerialNumber = '7A3F19C2' }
+        $D.Dep = @(
+            [pscustomobject]@{ id = (NewId); tokenName = 'Harbourline ABM'; appleIdentifier = "abm-admin@$dom"; tokenExpirationDateTime = (Iso -41); lastSuccessfulSyncDateTime = (Iso 0.2); syncedDeviceCount = 186 }
+            [pscustomobject]@{ id = (NewId); tokenName = 'Harbourline ABM - Shared iPads'; appleIdentifier = "abm-admin@$dom"; tokenExpirationDateTime = (Iso -212); lastSuccessfulSyncDateTime = (Iso 0.3); syncedDeviceCount = 24 }
+        )
+        $D.Vpp = @(
+            [pscustomobject]@{ id = (NewId); organizationName = 'Harbourline Group'; displayName = 'VPP - United Kingdom'; appleId = "vpp-uk@$dom"; expirationDateTime = (Iso -12); state = 'valid'; lastSyncDateTime = (Iso 0.5) }
+            [pscustomobject]@{ id = (NewId); organizationName = 'Harbourline Group'; displayName = 'VPP - United States'; appleId = "vpp-us@$dom"; expirationDateTime = (Iso 5); state = 'expired'; lastSyncDateTime = (Iso 6) }
+        )
+        $lifeDays = @(74, 74, 18, 27, 133, 9, 201, 74, 45, 300, 60, 120, 31, 88)
+        $si = 0
+        $D.Subs = @($D.Skus | ForEach-Object {
+                $dd = $lifeDays[$si % $lifeDays.Count]; $si++
+                $trial = ($dd -eq 9); $status = if ($dd -eq 18) { 'Warning' } else { 'Enabled' }
+                [pscustomobject]@{ id = (NewId); commerceSubscriptionId = (NewId); skuId = $_.skuId; skuPartNumber = $_.skuPartNumber; status = $status; totalLicenses = $_.prepaidUnits.enabled; isTrial = $trial; createdDateTime = (Iso (365 - $dd)); nextLifecycleDateTime = (Iso (-1 * $dd)); ownerType = 'Company' }
+            })
+        $linkItems = @('Board pack Q4.pptx', 'Salary review 2026.xlsx', 'Client list.xlsx', 'Contract templates', 'Due diligence', 'Offer letters', 'Brand assets', 'Press kit', 'Project plan.docx', 'Budget 2027.xlsx', 'Policies handbook.pdf', 'Onboarding', 'Pitch deck.pptx', 'Precedent bank', 'Litigation hold notes.docx', 'Payroll export.csv', 'Site photos')
+        $linkSiteIdx = @(2, 2, 3, 3, 7, 7, 7, 9, 9, 6, 6, 6, 0, 0, 4, 5, 11, 12, 14, 14, 19, 1, 3, 10, 8, 8, 13, 2, 6, 7, 16, 17, 9, 3)
+        $D.SharingLinks = @($linkSiteIdx | ForEach-Object {
+                $s = $D.Sites[$_]; $nm = $siteNames[$_]
+                $scope = if (Chance 0.42) { 'anonymous' } else { 'organization' }
+                $item = Pick $linkItems
+                [pscustomobject]@{ site = $nm; siteUrl = $s.siteUrl; library = 'Documents'; item = $item; itemUrl = "$($s.siteUrl)/Shared%20Documents/$([uri]::EscapeDataString($item))"; scope = $scope; type = $(if (Chance 0.3) { 'edit' } else { 'view' }); expires = $(if (Chance 0.25) { Iso (-30) } else { $null }); created = (Iso ($rng.Next(3, 420))) }
+            })
+        $D.DnsTxt = @{
+            "$dom"                             = @('v=spf1 include:spf.protection.outlook.com -all', 'MS=ms48211937')
+            "_dmarc.$dom"                      = @("v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc@$dom")
+            'harbourline-legal.example'        = @('v=spf1 include:spf.protection.outlook.com include:sendgrid.net ~all')
+            '_dmarc.harbourline-legal.example' = @('v=DMARC1; p=none')
+            'harbourline.onmicrosoft.com'      = @('v=spf1 include:spf.protection.outlook.com -all')
+        }
+        $D.DnsCname = @{
+            "selector1._domainkey.$dom" = 'selector1-harbourline-example._domainkey.harbourline.onmicrosoft.com'
+            "selector2._domainkey.$dom" = 'selector2-harbourline-example._domainkey.harbourline.onmicrosoft.com'
+        }
         $D
     }
 
@@ -1131,6 +1169,11 @@ $CollectorScript = {
         $p = ($Path -replace '^https://graph\.microsoft\.com/', '')
         $V = { param($Items) [pscustomobject]@{ value = @($Items) } }
         switch -Regex ($p) {
+            'applePushNotificationCertificate' { return $D.Apns }
+            'depOnboardingSettings' { return (& $V $D.Dep) }
+            'vppTokens' { return (& $V $D.Vpp) }
+            'directory/subscriptions' { return (& $V $D.Subs) }
+            '^aev/demo/sharinglinks' { return (& $V $D.SharingLinks) }
             '^v1\.0/organization' { return (& $V @($D.Org)) }
             '^v1\.0/domains' { return (& $V $D.Domains) }
             'identitySecurityDefaultsEnforcementPolicy' { return [pscustomobject]@{ isEnabled = $false } }
@@ -1313,6 +1356,46 @@ $CollectorScript = {
     # Doc links are Microsoft Learn searches, so they keep working when Microsoft moves pages.
     function Get-LearnUrl { param([string]$Terms) 'https://learn.microsoft.com/search/?terms=' + [uri]::EscapeDataString($Terms) }
     $Guidance = @(
+        @{ Match = 'Apple MDM push certificate'
+            Why = 'Intune uses the Apple push certificate to talk to every iPhone, iPad and Mac. When it expires, devices stop checking in, and renewing with a different Apple ID means re-enrolling every device.'
+            How = 'In Intune open Devices > Enrollment > Apple > Apple MDM Push certificate, download the CSR, renew it at identity.apple.com with the SAME Apple ID, and upload the new certificate.'
+            Doc = 'Intune renew Apple MDM push certificate'
+            Ps = "Invoke-MgGraphRequest -Uri 'https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate' | Select-Object appleIdentifier, expirationDateTime" }
+        @{ Match = 'Apple enrolment or VPP token'
+            Why = 'Expired Apple Business Manager tokens stop new devices enrolling automatically, and expired VPP tokens stop app installs and updates for Apple devices.'
+            How = 'Download a new token from Apple Business Manager (Preferences > Your MDM servers, or Payments and Billing for VPP) and upload it to the same token in Intune.'
+            Doc = 'Intune renew Apple Business Manager token VPP'
+            Ps = "Invoke-MgGraphRequest -Uri 'https://graph.microsoft.com/beta/deviceAppManagement/vppTokens' | Select-Object -ExpandProperty value | Select-Object displayName, expirationDateTime, state" }
+        @{ Match = 'subscription\(s\) expired or suspended|trial subscription|renew or expire'
+            Why = 'An expired subscription moves through grace and disabled states before data is deleted. Users lose access part way through, often without warning.'
+            How = 'Open Microsoft 365 admin centre > Billing > Your products, check the renewal date and recurring billing, and renew or convert trials before they end.'
+            Doc = 'Microsoft 365 subscription lifecycle expired disabled'
+            Ps = "Invoke-MgGraphRequest -Uri 'https://graph.microsoft.com/v1.0/directory/subscriptions' | Select-Object -ExpandProperty value | Select-Object skuPartNumber, status, isTrial, nextLifecycleDateTime" }
+        @{ Match = 'missing SPF or DMARC|DMARC is not enforced|DKIM signing'
+            Why = 'Without SPF, DKIM and an enforced DMARC policy anyone can send mail that looks like it came from your domain, and major mailbox providers increasingly reject or junk it.'
+            How = 'Publish SPF, turn on DKIM in Defender > Email authentication settings, publish DMARC with p=none and a rua address, then move to p=quarantine and p=reject once the reports look clean.'
+            Doc = 'Microsoft 365 email authentication SPF DKIM DMARC'
+            Ps = "Resolve-DnsName contoso.com -Type TXT | Where-Object Strings -match 'spf1'`nResolve-DnsName _dmarc.contoso.com -Type TXT" }
+        @{ Match = "'Anyone' link"
+            Why = 'Anyone links work for whoever holds the URL, with no sign-in, and Copilot and search can surface anything that is overshared internally.'
+            How = 'Remove the links on sensitive sites, set Anyone links to expire, change the default link type to Specific people, and consider restricting Anyone links to chosen sites.'
+            Doc = 'SharePoint anyone links expiration default sharing link'
+            Ps = "# SharePoint Online PowerShell`nSet-SPOTenant -RequireAnonymousLinksExpireInDays 30 -DefaultSharingLinkType Direct" }
+        @{ Match = 'admin role assignment\(s\) look unused|standing access to top-tier'
+            Why = 'Every unused admin role is attack surface: an account nobody watches, with rights nobody needs. Standing access means a stolen session is immediately powerful.'
+            How = 'Remove roles that are not used, convert the rest to PIM-eligible with approval for top-tier roles, and run an access review on privileged roles every quarter.'
+            Doc = 'Privileged Identity Management eligible assignment access review roles'
+            Ps = "Get-MgRoleManagementDirectoryRoleAssignment -All -ExpandProperty principal | Select-Object @{n='Principal';e={`$_.Principal.AdditionalProperties.userPrincipalName}}, RoleDefinitionId" }
+        @{ Match = 'credentialed app'
+            Why = 'Apps that never sign in but keep powerful permissions or live secrets are ideal for attackers: nobody notices when they start being used.'
+            How = 'Confirm with the owner, remove unused secrets and certificates, remove application permissions, and delete apps that nobody owns.'
+            Doc = 'review unused applications Microsoft Entra recommendations remove unused credentials'
+            Ps = "Invoke-MgGraphRequest -Uri 'https://graph.microsoft.com/beta/reports/servicePrincipalSignInActivities' | Select-Object -ExpandProperty value | Select-Object appId, lastSignInActivity" }
+        @{ Match = 'Copilot readiness score'
+            Why = 'Copilot shows people everything they already have access to. Oversharing, missing labels and stale access become visible the day Copilot is switched on.'
+            How = 'Fix the blockers on the Copilot readiness list first: clean up Anyone links on sensitive sites, publish sensitivity labels, and remove stale accounts and guests.'
+            Doc = 'Microsoft 365 Copilot data security oversharing deployment blueprint'
+            Ps = '' }
         @{ Match = 'shared mailbox'
             Why = 'Shared mailboxes do not need a licence unless they are over 50 GB, have an archive, or need features such as litigation hold.'
             How = 'Check each mailbox on the Collaboration page. Remove the licence where it is not needed (convert to shared first if it was a user mailbox).'
@@ -1728,6 +1811,36 @@ $CollectorScript = {
         Step 'Teams Rooms' { , (Invoke-Graph 'beta/teamwork/devices' -All) }
         Step 'Sensitivity labels' { , (Invoke-Graph 'beta/security/informationProtection/sensitivityLabels' -All) }
         Step 'Feature update profiles' { , (Invoke-Graph 'beta/deviceManagement/windowsFeatureUpdateProfiles' -All) }
+        # ---- 2.0 -------------------------------------------------------------------------------------
+        Step 'Apple push certificate' { Invoke-Graph 'beta/deviceManagement/applePushNotificationCertificate' }
+        Step 'Apple enrolment tokens' { , (Invoke-Graph 'beta/deviceManagement/depOnboardingSettings' -All) }
+        Step 'Apple VPP tokens' { , (Invoke-Graph 'beta/deviceAppManagement/vppTokens' -All) }
+        Step 'Licence subscriptions' { , (Invoke-Graph 'v1.0/directory/subscriptions' -All) }
+        Step 'Sharing links' {
+            # "Anyone" and organisation-wide links on the top level of each site's libraries. Capped (50 sites,
+            # 200 items a library, 150 seconds) so it never holds up a refresh on a large tenant.
+            if ($cfg.Demo) { return , (Invoke-Graph 'aev/demo/sharinglinks') }
+            $out = New-Object System.Collections.Generic.List[object]
+            $deadline = (Get-Date).AddSeconds(150)
+            $sites = @(Invoke-Graph 'v1.0/sites?search=*&$select=id,displayName,webUrl' -All -Max 200)
+            foreach ($s in ($sites | Select-Object -First 50)) {
+                if ((Get-Date) -gt $deadline) { break }
+                $drives = @(); try { $drives = @(Invoke-Graph "v1.0/sites/$($s.id)/drives?`$select=id,name") } catch { continue }
+                foreach ($dr in $drives) {
+                    $items = @(); try { $items = @(Invoke-Graph "v1.0/drives/$($dr.id)/root/children?`$select=id,name,webUrl,shared&`$top=200") } catch { continue }
+                    foreach ($it in ($items | Where-Object { $_.shared })) {
+                        if ((Get-Date) -gt $deadline) { break }
+                        $perms = @(); try { $perms = @(Invoke-Graph "v1.0/drives/$($dr.id)/items/$($it.id)/permissions") } catch { continue }
+                        foreach ($pm in $perms) {
+                            if ($pm.link -and "$($pm.link.scope)" -in 'anonymous', 'organization') {
+                                $out.Add([pscustomobject]@{ site = $s.displayName; siteUrl = $s.webUrl; library = $dr.name; item = $it.name; itemUrl = $it.webUrl; scope = "$($pm.link.scope)"; type = "$($pm.link.type)"; expires = $pm.expirationDateTime; created = $null })
+                            }
+                        }
+                    }
+                }
+            }
+            , $out.ToArray()
+        }
         Step 'Mail forwarding' {
             # Inbox rules that forward or redirect mail. Read per mailbox, so capped for large tenants.
             # With an interactive sign-in Graph only allows the signed-in user's own mailbox (every other
@@ -2389,7 +2502,7 @@ $CollectorScript = {
             [pscustomobject]@{
                 App             = $app.displayName
                 AppId           = $app.appId
-                Audience        = (ConvertTo-Words $app.signInAudience)
+                Audience        = $(switch ("$($app.signInAudience)") { 'AzureADMyOrg' { 'Single tenant' } 'AzureADMultipleOrgs' { 'Multitenant' } 'AzureADandPersonalMicrosoftAccount' { 'Multitenant and personal accounts' } 'PersonalMicrosoftAccount' { 'Personal accounts' } default { ConvertTo-Words $app.signInAudience } })
                 Owners          = $(if ($appOwnersKnown) { @($app.owners | Where-Object { $_ }).Count } else { $null })
                 Credentials     = @($app.passwordCredentials | Where-Object { $_ }).Count + @($app.keyCredentials | Where-Object { $_ }).Count
                 LastSignIn      = Format-Date $last
@@ -2437,6 +2550,7 @@ $CollectorScript = {
                     HighRisk    = ($risky -join ', ')
                     Risk        = $(if ($risky.Count -and $agg.Type -eq 'Principal') { 'High' } elseif ($risky.Count) { 'Medium' } else { 'Low' })
                     Scopes      = ($scopes -join ' ')
+                    _AppId      = $(if ($agg.Client) { "$($agg.Client.appId)" } else { '' })
                     _Link       = $(if ($agg.Client) { "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ManagedAppMenuBlade/~/Permissions/objectId/$($agg.Client.id)/appId/$($agg.Client.appId)" } else { '' })
                 })
         }
@@ -2465,6 +2579,7 @@ $CollectorScript = {
                         HighRisk    = ($risky -join ', ')
                         Risk        = $(if ($risky.Count) { 'High' } else { 'Low' })
                         Scopes      = ($roles -join ' ')
+                        _AppId      = $(if ($agg.Client) { "$($agg.Client.appId)" } else { '' })
                         _Link       = $(if ($agg.Client) { "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ManagedAppMenuBlade/~/Permissions/objectId/$($agg.Client.id)/appId/$($agg.Client.appId)" } else { '' })
                     })
             }
@@ -3080,6 +3195,180 @@ $CollectorScript = {
             }
         }
 
+        # ---- 2.0: Apple tokens, renewals, email authentication, oversharing, unused admin rights, dormant apps, Copilot readiness
+        $v2 = @{ Apple = @(); Renewals = @(); EmailAuth = @(); SharingLinks = @(); SharingSites = @(); UnusedAdmins = @(); DormantApps = @(); Copilot = @(); CopilotScore = $null }
+        try {
+            $apple = New-Object System.Collections.Generic.List[object]
+            function Add-AppleRow {
+                param($Name, $Type, $AppleId, $Expires, $LastSync, $State)
+                $exp = ConvertTo-DateSafe $Expires
+                $days = if ($exp) { [int][math]::Floor(($exp.ToUniversalTime() - $nowUtc).TotalDays) } else { $null }
+                $status = if ($null -eq $days) { 'Unknown' } elseif ($days -lt 0 -or "$State" -eq 'expired') { 'Expired' } elseif ($days -le 30) { 'Expiring' } else { 'OK' }
+                $apple.Add([pscustomobject]@{ Token = "$Name"; Type = $Type; AppleId = "$AppleId"; Expires = $(if ($exp) { Format-Day $exp } else { '' }); DaysLeft = $days; Status = $status; LastSync = $(if ($LastSync) { Format-Date (ConvertTo-DateSafe $LastSync) } else { '' }) })
+            }
+            if (Has 'Apple push certificate') {
+                $apc = $CollData['Apple push certificate']
+                if ($apc -and $apc.expirationDateTime) { Add-AppleRow 'Apple MDM push certificate' 'APNs certificate' $apc.appleIdentifier $apc.expirationDateTime $apc.lastModifiedDateTime '' }
+            }
+            foreach ($t in (Rows 'Apple enrolment tokens')) { Add-AppleRow $t.tokenName 'ABM enrolment token' $t.appleIdentifier $t.tokenExpirationDateTime $t.lastSuccessfulSyncDateTime '' }
+            foreach ($t in (Rows 'Apple VPP tokens')) { Add-AppleRow $(if ($t.displayName) { $t.displayName } else { $t.organizationName }) 'VPP location token' $t.appleId $t.expirationDateTime $t.lastSyncDateTime $t.state }
+            $v2.Apple = @($apple | Sort-Object @{ e = { if ($null -eq $_.DaysLeft) { 99999 } else { $_.DaysLeft } } })
+            foreach ($a in @($v2.Apple | Where-Object { $_.Type -eq 'APNs certificate' -and $_.Status -in 'Expired', 'Expiring' })) {
+                Add-Finding High 'Devices' $(if ($a.Status -eq 'Expired') { 'Apple MDM push certificate has expired' } else { "Apple MDM push certificate expires in $($a.DaysLeft) day(s)" }) "Renew it in Intune > Devices > Enrollment > Apple with the same Apple ID ($($a.AppleId)). If it lapses, every iPhone, iPad and Mac stops checking in to Intune."
+            }
+            $tokBad = @($v2.Apple | Where-Object { $_.Type -ne 'APNs certificate' -and $_.Status -in 'Expired', 'Expiring' })
+            if ($tokBad.Count) { Add-Finding Medium 'Devices' "$($tokBad.Count) Apple enrolment or VPP token(s) expired or expiring" (($tokBad | ForEach-Object { if ($_.Status -eq 'Expired') { "$($_.Token) (expired)" } else { "$($_.Token) ($($_.DaysLeft) days)" } }) -join '; ') }
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'Apple tokens': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
+
+        try {
+            $skuName = @{}; foreach ($l in @($licenceRows)) { $skuName["$($l.SkuPartNumber)"] = $l.Licence }
+            $ren = foreach ($s in (Rows 'Licence subscriptions')) {
+                if ("$($s.status)" -eq 'Deleted') { continue }
+                $next = ConvertTo-DateSafe $s.nextLifecycleDateTime
+                $days = if ($next) { [int][math]::Floor(($next.ToUniversalTime() - $nowUtc).TotalDays) } else { $null }
+                $note = switch ("$($s.status)") { 'Warning' { 'Expired, in grace period: renew now' } 'Suspended' { 'Suspended: users are losing access' } 'LockedOut' { 'Locked out' } default { if ($s.isTrial) { 'Trial ends' } else { 'Renews or expires' } } }
+                [pscustomobject]@{
+                    Subscription  = $(if ($skuName["$($s.skuPartNumber)"]) { $skuName["$($s.skuPartNumber)"] } else { "$($s.skuPartNumber)" })
+                    SkuPartNumber = "$($s.skuPartNumber)"
+                    Status        = "$($s.status)"
+                    Licences      = $s.totalLicenses
+                    Trial         = [bool]$s.isTrial
+                    Date          = $(if ($next) { Format-Day $next } else { '' })
+                    DaysLeft      = $days
+                    Note          = $note
+                }
+            }
+            $v2.Renewals = @($ren | Sort-Object @{ e = { if ($null -eq $_.DaysLeft) { 99999 } else { $_.DaysLeft } } })
+            $grace = @($v2.Renewals | Where-Object { $_.Status -in 'Warning', 'Suspended', 'LockedOut' })
+            if ($grace.Count) { Add-Finding High 'Licences' "$($grace.Count) subscription(s) expired or suspended" (($grace | ForEach-Object { "$($_.Subscription) ($($_.Status.ToLower()))" }) -join '; ') }
+            $trialEnd = @($v2.Renewals | Where-Object { $_.Trial -and $null -ne $_.DaysLeft -and $_.DaysLeft -le 14 -and $_.Status -eq 'Enabled' })
+            if ($trialEnd.Count) { Add-Finding Medium 'Licences' "$($trialEnd.Count) trial subscription(s) end within 14 days" (($trialEnd | ForEach-Object { "$($_.Subscription) on $($_.Date)" }) -join '; ') }
+            $due = @($v2.Renewals | Where-Object { -not $_.Trial -and $_.Status -eq 'Enabled' -and $null -ne $_.DaysLeft -and $_.DaysLeft -le 30 })
+            if ($due.Count) { Add-Finding Low 'Licences' "$($due.Count) subscription(s) renew or expire in the next 30 days" (($due | ForEach-Object { "$($_.Subscription) on $($_.Date)" }) -join '; ') }
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'renewals': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
+
+        try {
+            function Get-AevTxt { param([string]$Name) if ($cfg.Demo) { return @($DemoState.Data.DnsTxt[$Name] | Where-Object { $_ }) }; @(Resolve-DnsName -Name $Name -Type TXT -DnsOnly -ErrorAction Stop | Where-Object { $_.Type -eq 'TXT' } | ForEach-Object { $_.Strings -join '' }) }
+            function Get-AevCname { param([string]$Name) if ($cfg.Demo) { return "$($DemoState.Data.DnsCname[$Name])" }; "$(@(Resolve-DnsName -Name $Name -Type CNAME -DnsOnly -ErrorAction Stop | Where-Object { $_.Type -eq 'CNAME' } | Select-Object -First 1).NameHost)" }
+            if (-not $cfg.Demo -and -not (Get-Command Resolve-DnsName -ErrorAction SilentlyContinue)) { $CollErrors['Email DNS'] = 'DNS lookups need the Windows DnsClient module.' }
+            else {
+                $emailDomains = @((Rows 'Domains') | Where-Object { $_.isVerified -and @($_.supportedServices) -contains 'Email' })
+                $ea = foreach ($dm in $emailDomains) {
+                    $d = "$($dm.id)"; $moera = $d -like '*.onmicrosoft.com'
+                    $txt = @(); try { $txt = @(Get-AevTxt $d) } catch { }
+                    $spf = "$(@($txt | Where-Object { $_ -match '^v=spf1' }) | Select-Object -First 1)"
+                    $dtx = @(); try { $dtx = @(Get-AevTxt "_dmarc.$d") } catch { }
+                    $dmarc = "$(@($dtx | Where-Object { $_ -match '^v=DMARC1' }) | Select-Object -First 1)"
+                    $dk1 = ''; $dk2 = ''
+                    if (-not $moera) { try { $dk1 = Get-AevCname "selector1._domainkey.$d" } catch { }; try { $dk2 = Get-AevCname "selector2._domainkey.$d" } catch { } }
+                    $spfPol = if (-not $spf) { 'Missing' } elseif ($spf -match '-all\s*$') { 'Hard fail (-all)' } elseif ($spf -match '~all\s*$') { 'Soft fail (~all)' } else { 'Weak (?all or +all)' }
+                    $p = if ($dmarc -match '(?i)\bp\s*=\s*(\w+)') { $Matches[1].ToLower() } else { '' }
+                    $dkim = if ($moera) { 'Microsoft managed' } elseif ($dk1 -and $dk2) { 'Enabled' } elseif ($dk1 -or $dk2) { 'Partial' } else { 'Not set up' }
+                    $issues = @()
+                    if (-not $spf) { $issues += 'no SPF' } elseif ($spfPol -like 'Weak*') { $issues += 'weak SPF' }
+                    if (-not $dmarc) { $issues += 'no DMARC' } elseif ($p -eq 'none') { $issues += 'DMARC not enforced' }
+                    if ($dkim -in 'Not set up', 'Partial') { $issues += 'DKIM not enabled' }
+                    $status = if ($moera) { 'Microsoft domain' } elseif ($issues -contains 'no SPF' -or $issues -contains 'no DMARC') { 'Fail' } elseif ($issues.Count) { 'Weak' } else { 'Good' }
+                    $fix = if ($moera) { '' } elseif (-not $spf) { "Publish TXT at $d`: v=spf1 include:spf.protection.outlook.com -all" } elseif (-not $dmarc) { "Publish TXT at _dmarc.$d`: v=DMARC1; p=quarantine; rua=mailto:dmarc@$d" } elseif ($p -eq 'none') { 'Move DMARC to p=quarantine, then p=reject once the reports look clean' } elseif ($dkim -in 'Not set up', 'Partial') { 'Publish the selector1 and selector2 CNAMEs, then turn on DKIM in Defender > Email authentication settings' } elseif ($spfPol -like 'Soft*') { 'Tighten SPF to -all once every sender is listed' } else { '' }
+                    [pscustomobject]@{ Domain = $d; SPF = $spfPol; DKIM = $dkim; DMARC = $(if ($dmarc) { "p=$p" } else { 'Missing' }); Reports = $(if ($dmarc) { if ($dmarc -match '(?i)rua\s*=') { 'Yes' } else { 'No' } } else { '' }); Status = $status; Fix = $fix; SpfRecord = $spf; DmarcRecord = $dmarc }
+                }
+                $v2.EmailAuth = @($ea | Sort-Object @{ e = { @{ Fail = 0; Weak = 1; Good = 2 }["$($_.Status)"] } }, Domain)
+                $own = @($v2.EmailAuth | Where-Object { $_.Status -ne 'Microsoft domain' })
+                $fail = @($own | Where-Object { $_.Status -eq 'Fail' })
+                if ($fail.Count) { Add-Finding High 'Collaboration' "$($fail.Count) email domain(s) missing SPF or DMARC" (($fail | ForEach-Object { $_.Domain }) -join ', ') }
+                $none = @($own | Where-Object { $_.DMARC -eq 'p=none' })
+                if ($none.Count) { Add-Finding Medium 'Collaboration' "DMARC is not enforced on $($none.Count) domain(s)" "$((($none | ForEach-Object { $_.Domain }) -join ', ')): p=none only reports spoofing, it does not stop it." }
+                $nodk = @($own | Where-Object { $_.DKIM -in 'Not set up', 'Partial' })
+                if ($nodk.Count) { Add-Finding Medium 'Collaboration' "DKIM signing is not enabled on $($nodk.Count) domain(s)" (($nodk | ForEach-Object { $_.Domain }) -join ', ') }
+            }
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'email authentication': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
+
+        try {
+            $sensitiveRx = '(?i)\b(HR|Finance|Legal|Litigation|Payroll|Salary|Board|Client|Contract|Confidential|Merger|Banking|Employment|Due diligence|Offer)'
+            $v2.SharingLinks = @((Rows 'Sharing links') | ForEach-Object {
+                    $ex = ConvertTo-DateSafe $_.expires
+                    [pscustomobject]@{ Site = "$($_.site)"; Item = "$($_.item)"; Library = "$($_.library)"; Scope = $(if ($_.scope -eq 'anonymous') { 'Anyone' } else { 'Organisation' }); Access = (ConvertTo-Words "$($_.type)"); Expires = $(if ($ex) { Format-Day $ex } else { 'Never' }); Sensitive = [bool]("$($_.site) $($_.item)" -match $sensitiveRx); _Url = "$($_.itemUrl)"; _SiteUrl = "$($_.siteUrl)" }
+                } | Sort-Object @{ e = { -not $_.Sensitive } }, @{ e = { $_.Scope -ne 'Anyone' } }, Site)
+            $v2.SharingSites = @($v2.SharingLinks | Group-Object Site | ForEach-Object {
+                    $g = @($_.Group); $any = @($g | Where-Object { $_.Scope -eq 'Anyone' }).Count; $orgN = @($g | Where-Object { $_.Scope -eq 'Organisation' }).Count
+                    $sens = [bool]($_.Name -match $sensitiveRx) -or [bool]@($g | Where-Object { $_.Sensitive }).Count
+                    [pscustomobject]@{ Site = $_.Name; AnyoneLinks = $any; OrgLinks = $orgN; EditLinks = @($g | Where-Object { $_.Access -eq 'Edit' }).Count; NoExpiry = @($g | Where-Object { $_.Expires -eq 'Never' }).Count; Sensitive = $sens; Risk = $(if ($sens -and $any) { 'High' } elseif ($any -or $orgN -gt 3) { 'Medium' } else { 'Low' }); _SiteUrl = $g[0]._SiteUrl }
+                } | Sort-Object @{ e = { @{ High = 0; Medium = 1; Low = 2 }[$_.Risk] } }, @{ e = { $_.AnyoneLinks }; Descending = $true })
+            $anyTotal = @($v2.SharingLinks | Where-Object { $_.Scope -eq 'Anyone' }).Count
+            $anySens = @($v2.SharingLinks | Where-Object { $_.Scope -eq 'Anyone' -and $_.Sensitive }).Count
+            if ($anySens) { Add-Finding High 'Collaboration' "$anySens 'Anyone' link(s) expose sensitive content" "Sites: $((@($v2.SharingSites | Where-Object { $_.Risk -eq 'High' } | ForEach-Object { $_.Site }) | Select-Object -First 6) -join ', '). Anyone with the link can open these without signing in." }
+            elseif ($anyTotal) { Add-Finding Medium 'Collaboration' "$anyTotal 'Anyone' sharing link(s) found" "Across $(@($v2.SharingSites | Where-Object { $_.AnyoneLinks }).Count) site(s)." }
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'oversharing': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
+
+        try {
+            $uBy = @{}; foreach ($u in @($userRows)) { if ($u.UPN) { $uBy["$($u.UPN)".ToLower()] = $u } }
+            $bgUpns = @(@($bgRows) | ForEach-Object { "$($_.UPN)".ToLower() })
+            $actd = @{}; foreach ($pa in @($v11.PimActivations)) { $actd["$("$($pa.User)".ToLower())|$($pa.Role)"] = $true }
+            $pimKnown = Has 'PIM activations'
+            $ua = foreach ($r in @($roleRows | Where-Object { $_.PrincipalType -eq 'User' })) {
+                $upn = "$($r.UpnOrAppId)".ToLower()
+                if ($bgUpns -contains $upn) { continue }
+                $u = $uBy[$upn]; $days = if ($u) { $u.DaysSinceSignIn } else { $null }
+                $signal = ''; $rec = ''
+                if ($r.Assignment -eq 'Active' -and $u -and ($null -eq $days -or $days -ge 90)) { $signal = $(if ($null -eq $days) { 'Never signed in' } else { "No sign-in for $days days" }); $rec = 'Remove the role, or disable the account if it is no longer used' }
+                elseif ($r.Assignment -ne 'Active' -and $pimKnown -and -not $actd["$upn|$($r.Role)"]) { $signal = 'Eligible, not activated in 30 days'; $rec = 'Check the role is still needed and remove it if not' }
+                elseif ($r.Assignment -eq 'Active' -and $r.Role -in 'Global Administrator', 'Privileged Role Administrator', 'Privileged Authentication Administrator') { $signal = 'Standing access to a top-tier role'; $rec = 'Make it PIM-eligible so it is only active when needed' }
+                if ($signal) { [pscustomobject]@{ Admin = $r.Principal; UPN = $r.UpnOrAppId; Role = $r.Role; Assignment = $r.Assignment; LastSignIn = $(if ($u) { $u.LastSignIn } else { '' }); Signal = $signal; Recommendation = $rec } }
+            }
+            $v2.UnusedAdmins = @($ua | Sort-Object @{ e = { if ($_.Signal -like 'No sign-in*' -or $_.Signal -eq 'Never signed in') { 0 } elseif ($_.Signal -like 'Eligible*') { 1 } else { 2 } } }, Admin)
+            $unused = @($v2.UnusedAdmins | Where-Object { $_.Signal -notlike 'Standing*' })
+            if ($unused.Count) { Add-Finding Medium 'Identity' "$($unused.Count) admin role assignment(s) look unused" (($unused | Select-Object -First 6 | ForEach-Object { "$($_.Admin): $($_.Role) ($($_.Signal.ToLower()))" }) -join '; ') }
+            $standing = @($v2.UnusedAdmins | Where-Object { $_.Signal -like 'Standing*' })
+            if ($standing.Count -gt 2) { Add-Finding Medium 'Identity' "$($standing.Count) people have standing access to top-tier admin roles" 'Global, Privileged Role and Privileged Authentication Administrator should be PIM-eligible, apart from break-glass accounts.' }
+
+            $dormant = New-Object System.Collections.Generic.List[object]
+            if ($appSignInKnown) {
+                foreach ($c in @($consentRows | Where-Object { $_.Permission -eq 'Application' -and $_.Risk -eq 'High' })) {
+                    $last = if ($c._AppId) { $appSignIn["$($c._AppId)"] } else { $null }
+                    $days = Get-DaysSince $last
+                    if ($null -eq $last -or $days -ge 90) { $dormant.Add([pscustomobject]@{ App = $c.App; Kind = 'Third-party app'; Holds = $c.HighRisk; LastSignIn = $(if ($last) { Format-Date $last } else { 'No sign-in recorded' }); DaysSinceSignIn = $days; Recommendation = 'Remove its application permissions, or delete the enterprise app if no one owns it' }) }
+                }
+                foreach ($a in @($appRegRows | Where-Object { $_.Credentials -gt 0 -and $_._AgeDays -ge 90 -and ($null -eq $_.DaysSinceSignIn -or $_.DaysSinceSignIn -ge 90) })) {
+                    $dormant.Add([pscustomobject]@{ App = $a.App; Kind = 'App registration'; Holds = "$($a.Credentials) live secret(s) or certificate(s)"; LastSignIn = $(if ($a.LastSignIn) { $a.LastSignIn } else { 'No sign-in recorded' }); DaysSinceSignIn = $a.DaysSinceSignIn; Recommendation = 'Remove its secrets and certificates, or delete it' })
+                }
+            }
+            $v2.DormantApps = @($dormant | Sort-Object Kind, App)
+            if ($v2.DormantApps.Count) { Add-Finding Medium 'Apps' "$($v2.DormantApps.Count) powerful or credentialed app(s) have not signed in for 90 days" (($v2.DormantApps | Select-Object -First 6 | ForEach-Object { $_.App }) -join ', ') }
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'unused admin rights and dormant apps': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
+
+        try {
+            $cop = New-Object System.Collections.Generic.List[object]
+            function Add-CopFactor { param($Factor, $Weight, $Score, $Detail, $Known = $true)
+                $sc = [math]::Max(0, [math]::Min(100, [int][math]::Round($Score)))
+                $cop.Add([pscustomobject]@{ Factor = $Factor; Score = $(if ($Known) { $sc } else { $null }); Weight = $Weight; Status = $(if (-not $Known) { 'Not assessed' } elseif ($sc -ge 80) { 'Ready' } elseif ($sc -ge 55) { 'Needs work' } else { 'Blocker' }); Detail = $Detail })
+            }
+            $anyL = @($v2.SharingLinks | Where-Object { $_.Scope -eq 'Anyone' }).Count; $anyS = @($v2.SharingLinks | Where-Object { $_.Scope -eq 'Anyone' -and $_.Sensitive }).Count; $orgL = @($v2.SharingLinks | Where-Object { $_.Scope -eq 'Organisation' }).Count
+            Add-CopFactor 'Oversharing' 30 (100 - 12 * $anyS - 3 * ($anyL - $anyS) - 1 * $orgL) "$anyL Anyone link(s) ($anyS on sensitive sites) and $orgL organisation-wide link(s) in the sites scanned. Copilot can surface anything a user can open." (Has 'Sharing links')
+            $spoRaw = $CollData['SharePoint settings']; $cap = "$($spoRaw.sharingCapability)"
+            Add-CopFactor 'Sharing settings' 15 $(switch ($cap) { 'externalUserAndGuestSharing' { 40 } 'externalUserSharingOnly' { 75 } 'existingExternalUserSharingOnly' { 90 } 'disabled' { 100 } default { 60 } }) "Tenant external sharing: $(if ($cap) { ConvertTo-Words $cap } else { 'unknown' })." (Has 'SharePoint settings')
+            $lc = @($v11.Labels).Count
+            Add-CopFactor 'Sensitivity labels' 20 $(if ($lc) { 40 + 12 * $lc } else { 0 }) "$lc label(s) published. Labels let Copilot respect encryption and stop it summarising what users should not see." (Has 'Sensitivity labels')
+            $enabledMembers = @($userRows | Where-Object { $_.Enabled -and $_.Type -eq 'Member' })
+            $stale = @($enabledMembers | Where-Object { $null -eq $_.DaysSinceSignIn -or $_.DaysSinceSignIn -ge 90 }).Count
+            $stalePct = Get-Pct $stale $enabledMembers.Count
+            Add-CopFactor 'Stale accounts' 10 (100 - 4 * $stalePct) "$stale enabled member account(s) ($stalePct%) have not signed in for 90 days. They keep access Copilot would honour."
+            if ($v11.CopilotLicensed) { Add-CopFactor 'Licence targeting' 15 $v11.CopilotActivePct "$($v11.CopilotActivePct)% of $($v11.CopilotLicensed) Copilot licences used in the last 30 days." }
+            else { Add-CopFactor 'Licence targeting' 15 70 'No Copilot licences assigned yet. Start with a pilot group whose data is already well governed.' }
+            $gst = @($guestRows); $gInactive = @($gst | Where-Object { $null -eq $_.DaysSinceSignIn -or $_.DaysSinceSignIn -ge 90 }).Count
+            Add-CopFactor 'Guest access' 10 (100 - 2 * (Get-Pct $gInactive $gst.Count)) "$gInactive of $($gst.Count) guest(s) inactive for 90 days. Guests keep access to the files shared with them."
+            $known = @($cop | Where-Object { $null -ne $_.Score })
+            $wsum = ($known | Measure-Object Weight -Sum).Sum
+            $v2.CopilotScore = if ($wsum) { [int][math]::Round((($known | ForEach-Object { $_.Score * $_.Weight }) | Measure-Object -Sum).Sum / $wsum) } else { $null }
+            $v2.Copilot = @($cop | Sort-Object @{ e = { if ($null -eq $_.Score) { 999 } else { $_.Score } } })
+            if ($null -ne $v2.CopilotScore -and $v2.CopilotScore -lt 60) { Add-Finding Medium 'Collaboration' "Copilot readiness score is $($v2.CopilotScore) out of 100" "Biggest blockers: $((@($v2.Copilot | Where-Object { $_.Status -eq 'Blocker' } | ForEach-Object { $_.Factor })) -join ', ')." }
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'Copilot readiness': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
+
         # ---- health checks ------------------------------------------------------------------------
         if ($syncEnabled -and $lastSync -and ($nowUtc - $lastSync.ToUniversalTime()).TotalHours -gt 3) {
             Add-Finding High 'Tenant' 'Directory sync looks stalled' "Last Entra Connect / Cloud Sync run was $(Format-Date $lastSync) ($([int]($nowUtc - $lastSync.ToUniversalTime()).TotalHours) hours ago)."
@@ -3591,14 +3880,113 @@ $CollectorScript = {
             New-Section 'CopilotDept' 'Microsoft 365 Copilot adoption by department' $v11.CopilotDept '' @('Copilot usage')
             New-Section 'CopilotInactive' 'Copilot licences not used in 30 days' $v11.CopilotInactive '' @('Copilot usage')
         )
+        # ---- 2.0 sections -----------------------------------------------------------------------------
+        Add-ToPage 'Devices' -Tiles @(
+            $(if ($v2.Apple.Count) { $ab = @($v2.Apple | Where-Object { $_.Status -in 'Expired', 'Expiring' }).Count; New-Tile 'Apple tokens' $v2.Apple.Count "$ab expired or expiring" $(if (@($v2.Apple | Where-Object { $_.Status -eq 'Expired' -or ($_.Type -eq 'APNs certificate' -and $_.Status -eq 'Expiring') }).Count) { 'bad' } elseif ($ab) { 'warn' } else { 'good' }) '' })
+        ) -Sections @(
+            New-Section 'AppleTokens' 'Apple push certificate and tokens' $v2.Apple 'When the push certificate lapses Intune stops managing Apple devices; expired enrolment and VPP tokens stop enrolment and app installs.' @('Apple push certificate', 'Apple enrolment tokens', 'Apple VPP tokens')
+        )
+        Add-ToPage 'Licences' -Tiles @(
+            $(if ($v2.Renewals.Count) { $rs = @($v2.Renewals | Where-Object { $null -ne $_.DaysLeft -and $_.DaysLeft -le 30 }).Count; New-Tile 'Renewals in 30 days' $rs "$(@($v2.Renewals | Where-Object { $_.Trial }).Count) trial(s), $(@($v2.Renewals | Where-Object { $_.Status -ne 'Enabled' }).Count) in grace or suspended" $(if (@($v2.Renewals | Where-Object { $_.Status -ne 'Enabled' }).Count) { 'bad' } elseif ($rs) { 'warn' } else { 'good' }) '' })
+        ) -Sections @(
+            New-Section 'Renewals' 'Renewal calendar' $v2.Renewals 'Next renewal or expiry date for each subscription. Microsoft does not expose the auto-renew setting through Graph, so check it in Billing > Your products.' @('Licence subscriptions')
+        )
+        Add-ToPage 'Identity' -Sections @(
+            New-Section 'UnusedAdmins' 'Unused admin rights' $v2.UnusedAdmins 'Active roles held by people who have not signed in for 90 days, eligible roles not activated in 30 days, and standing access to top-tier roles. Break-glass accounts are excluded.' @('Role assignments', 'Users', 'PIM activations')
+        )
+        Add-ToPage 'Apps & SSO' -Sections @(
+            New-Section 'DormantApps' 'Dormant powerful apps' $v2.DormantApps 'Third-party apps with high-risk application permissions, and app registrations with live credentials, that have not signed in for 90 days.' @('App sign-in activity', 'Graph app permissions')
+        )
+        Add-ToPage 'Collaboration' -Tiles @(
+            $(if ($v2.EmailAuth.Count) { $eg = @($v2.EmailAuth | Where-Object { $_.Status -eq 'Good' }).Count; $eo = @($v2.EmailAuth | Where-Object { $_.Status -ne 'Microsoft domain' }).Count; New-Tile 'Email authentication' "$eg/$eo" 'domains with SPF, DKIM and enforced DMARC' $(if (@($v2.EmailAuth | Where-Object { $_.Status -eq 'Fail' }).Count) { 'bad' } elseif ($eg -lt $eo) { 'warn' } else { 'good' }) '' })
+            $(if (Has 'Sharing links') { $an = @($v2.SharingLinks | Where-Object { $_.Scope -eq 'Anyone' }).Count; New-Tile 'Anyone links' $an "$(@($v2.SharingSites | Where-Object { $_.Risk -eq 'High' }).Count) sensitive site(s) exposed" $(if (@($v2.SharingSites | Where-Object { $_.Risk -eq 'High' }).Count) { 'bad' } elseif ($an) { 'warn' } else { 'good' }) '' })
+        ) -Sections @(
+            New-Section 'EmailAuth' 'Email authentication (SPF, DKIM and DMARC)' $v2.EmailAuth 'Looked up from this PC with your own DNS resolver. Nothing is sent to a third-party service.' @('Domains', 'Email DNS')
+            New-Section 'OversharingSites' 'Oversharing by site' $v2.SharingSites 'Sites with Anyone or organisation-wide links. Sensitive means the site or file name suggests HR, finance, legal or client material.' @('Sharing links')
+            New-Section 'SharingLinks' 'Anyone and organisation-wide links' $v2.SharingLinks 'Top-level files and folders in each library of the first 50 sites. Turn on the full scan in Settings to go deeper.' @('Sharing links')
+        )
+        Add-ToPage 'Usage & Storage' -Tiles @(
+            $(if ($null -ne $v2.CopilotScore) { New-Tile 'Copilot readiness' "$($v2.CopilotScore)/100" "$(@($v2.Copilot | Where-Object { $_.Status -eq 'Blocker' }).Count) blocker(s)" $(if ($v2.CopilotScore -ge 80) { 'good' } elseif ($v2.CopilotScore -ge 55) { 'warn' } else { 'bad' }) '' })
+        ) -Sections @(
+            New-Section 'CopilotReadiness' 'Copilot readiness' $v2.Copilot 'Weighted score from oversharing, sharing settings, sensitivity labels, stale accounts, licence targeting and guest access.' @('Sharing links', 'SharePoint settings', 'Sensitivity labels')
+        )
+
+        # ---- 2.0 frameworks: Cyber Essentials, CISA SCuBA and Zero Trust, mapped onto AEV's findings ---------
+        $fw = @{ CE = @(); Scuba = @(); Zt = @(); Summary = @() }
+        try {
+            $fText = @($findingRows | ForEach-Object { [pscustomobject]@{ Text = "$($_.Finding)"; Area = "$($_.Area)"; Severity = "$($_.Severity)" } })
+            function Test-Fw { param([string]$Rx) @($fText | Where-Object { $_.Text -match $Rx }) }
+            $ceReq = @(
+                ,@('Firewalls', 'Management ports are not open to the internet', 'management port|RDP|SSH|NSG', 'Azure')
+                ,@('Firewalls', 'Device firewall is on and managed', 'firewall', 'Devices')
+                ,@('Secure configuration', 'Legacy authentication is blocked', 'legacy auth', 'Identity')
+                ,@('Secure configuration', 'Disk encryption is on and keys are escrowed', 'BitLocker|not encrypted|unencrypted', 'Devices')
+                ,@('Secure configuration', 'Devices are checked by compliance policies', 'non-compliant|compliance', 'Devices')
+                ,@('Secure configuration', 'External sharing is controlled', 'Anyone|sharing', 'Collaboration')
+                ,@('Secure configuration', 'Email domains cannot be spoofed', 'SPF|DMARC|DKIM', 'Collaboration')
+                ,@('Security update management', 'Operating systems are supported', 'out of support|end of support|Windows 10|2012|2016', 'Devices')
+                ,@('Security update management', 'Updates install within 14 days', 'patch|behind|update ring|paused', 'Devices')
+                ,@('User access control', 'Every user is covered by MFA', 'MFA|multi-factor', 'Identity')
+                ,@('User access control', 'Admin accounts are separate and protected', 'admin|Global Admin|privileged', 'Identity')
+                ,@('User access control', 'Unused accounts are removed', 'inactive|never signed in|stale|unused', 'Users')
+                ,@('User access control', 'Emergency access accounts are set up', 'Break-glass|break glass|emergency', 'Identity')
+                ,@('Malware protection', 'Every device is protected by Defender', 'Defender|onboarded|sensor', 'Devices')
+                ,@('Malware protection', 'Malicious apps cannot be granted access', 'consent|third-party app|high-risk permission', 'Apps')
+            )
+            $fw.CE = @($ceReq | ForEach-Object {
+                    $hit = @(Test-Fw $_[2])
+                    $azureOnly = ($_[3] -eq 'Azure' -and -not @($fText | Where-Object { $_.Area -in 'Azure', 'Servers' }).Count -and -not $hit.Count)
+                    [pscustomobject]@{ Area = $_[0]; Requirement = $_[1]; Result = $(if ($azureOnly) { 'Not assessed' } elseif (@($hit | Where-Object { $_.Severity -in 'High', 'Medium' }).Count) { 'Fail' } elseif ($hit.Count) { 'Review' } else { 'Pass' }); Evidence = $(if ($azureOnly) { 'Connect Azure to check network security groups' } elseif ($hit.Count) { (($hit | Select-Object -First 3 | ForEach-Object { $_.Text }) -join '; ') } else { 'No related issues found by AEV' }) }
+                })
+            $scubaReq = @(
+                ,@('MS.AAD.1.1', 'Legacy authentication is blocked', 'legacy auth')
+                ,@('MS.AAD.2.1', 'Users detected as high risk are blocked', 'risky user|high risk')
+                ,@('MS.AAD.3.1', 'Phishing-resistant MFA is enforced for all users', 'phishing-resistant|MFA')
+                ,@('MS.AAD.3.6', 'Phishing-resistant MFA is required for highly privileged roles', 'Admins without phishing|admin.*MFA')
+                ,@('MS.AAD.5.1', 'Only administrators can register applications', 'register app|app registration')
+                ,@('MS.AAD.5.2', 'Only administrators can consent to applications', 'consent to any app|user consent')
+                ,@('MS.AAD.7.1', 'Between two and eight Global Administrators', 'Global Admin')
+                ,@('MS.AAD.7.3', 'Privileged users are cloud-only', 'synced from|on-premises admin|cloud-only')
+                ,@('MS.AAD.7.4', 'Permanent active assignment only for emergency access', 'standing access|permanent')
+                ,@('MS.AAD.8.1', 'Guest users have limited access', 'guest access|guest user')
+                ,@('MS.EXO.1.1', 'Automatic forwarding to external domains is disabled', 'forward')
+                ,@('MS.EXO.2.2', 'An SPF policy is published for each domain', 'SPF')
+                ,@('MS.EXO.3.1', 'DKIM is enabled for all domains', 'DKIM')
+                ,@('MS.EXO.4.1', 'A DMARC policy is published for every domain', 'DMARC')
+                ,@('MS.SHAREPOINT.1.1', 'External sharing is limited', 'Anyone|external sharing')
+                ,@('MS.DEFENDER.1.1', 'Standard and strict preset policies are enabled', 'preset')
+            )
+            $fw.Scuba = @($scubaReq | ForEach-Object {
+                    $hit = @(Test-Fw $_[2]); $na = ($_[0] -eq 'MS.DEFENDER.1.1')
+                    [pscustomobject]@{ Control = $_[0]; Requirement = $_[1]; Result = $(if ($na) { 'Not assessed' } elseif (@($hit | Where-Object { $_.Severity -in 'High', 'Medium' }).Count) { 'Fail' } elseif ($hit.Count) { 'Review' } else { 'Pass' }); Evidence = $(if ($na) { 'Needs Exchange Online PowerShell' } elseif ($hit.Count) { (($hit | Select-Object -First 2 | ForEach-Object { $_.Text }) -join '; ') } else { 'No related issues found by AEV' }) }
+                })
+            $ztMap = [ordered]@{ Identity = @('Identity', 'Users', 'Tenant'); Devices = @('Devices'); Data = @('Collaboration', 'Usage'); Apps = @('Apps'); Infrastructure = @('Azure', 'Servers'); 'Security operations' = @('Security') }
+            $fw.Zt = @(foreach ($pk in $ztMap.Keys) {
+                    $fs = @($fText | Where-Object { $ztMap[$pk] -contains $_.Area })
+                    $hi = @($fs | Where-Object { $_.Severity -eq 'High' }).Count; $md = @($fs | Where-Object { $_.Severity -eq 'Medium' }).Count; $lo = @($fs | Where-Object { $_.Severity -eq 'Low' }).Count
+                    [pscustomobject]@{ Pillar = $pk; High = $hi; Medium = $md; Low = $lo; Score = [math]::Max(0, 100 - 12 * $hi - 5 * $md - 2 * $lo) }
+                })
+            function FwScore { param($Rows) $a = @($Rows | Where-Object { $_.Result -in 'Pass', 'Fail', 'Review' }); if ($a.Count) { [int][math]::Round(100.0 * @($a | Where-Object { $_.Result -eq 'Pass' }).Count / $a.Count) } else { $null } }
+            $fw.Summary = @(
+                [pscustomobject]@{ Framework = 'CIS Microsoft 365 Foundations'; Controls = @($v11.Cis).Count; Pass = @($v11.Cis | Where-Object { $_.Result -eq 'Pass' }).Count; Fail = @($v11.Cis | Where-Object { $_.Result -eq 'Fail' }).Count; Review = @($v11.Cis | Where-Object { $_.Result -eq 'Review' }).Count; Score = (FwScore $v11.Cis) }
+                [pscustomobject]@{ Framework = 'Cyber Essentials'; Controls = $fw.CE.Count; Pass = @($fw.CE | Where-Object { $_.Result -eq 'Pass' }).Count; Fail = @($fw.CE | Where-Object { $_.Result -eq 'Fail' }).Count; Review = @($fw.CE | Where-Object { $_.Result -eq 'Review' }).Count; Score = (FwScore $fw.CE) }
+                [pscustomobject]@{ Framework = 'CISA SCuBA'; Controls = $fw.Scuba.Count; Pass = @($fw.Scuba | Where-Object { $_.Result -eq 'Pass' }).Count; Fail = @($fw.Scuba | Where-Object { $_.Result -eq 'Fail' }).Count; Review = @($fw.Scuba | Where-Object { $_.Result -eq 'Review' }).Count; Score = (FwScore $fw.Scuba) }
+                [pscustomobject]@{ Framework = 'Microsoft Zero Trust'; Controls = $fw.Zt.Count; Pass = @($fw.Zt | Where-Object { $_.Score -ge 80 }).Count; Fail = @($fw.Zt | Where-Object { $_.Score -lt 60 }).Count; Review = @($fw.Zt | Where-Object { $_.Score -ge 60 -and $_.Score -lt 80 }).Count; Score = [int][math]::Round((@($fw.Zt | Measure-Object Score -Average).Average)) }
+            )
+        }
+        catch { [void]$sync.Notes.Add("AEV could not build 'frameworks': $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
         $cisFail = @($v11.Cis | Where-Object { $_.Result -eq 'Fail' }).Count
-        $benchPage = [pscustomobject]@{ Name = 'Benchmarks'; Subtitle = 'CIS Microsoft 365 Foundations Benchmark - the controls AEV can check read-only'; Tiles = @(
+        $benchPage = [pscustomobject]@{ Name = 'Benchmarks'; Subtitle = 'CIS, Cyber Essentials, CISA SCuBA and Zero Trust - mapped from read-only checks'; Tiles = @(
                 (PctTile 'CIS score' $v11.CisPct 'of assessed controls pass' 85 60)
                 (New-Tile 'Failing controls' $cisFail "of $(@($v11.Cis | Where-Object { $_.Result -in 'Pass','Fail','Review' }).Count) assessed" $(if ($cisFail) { 'bad' } else { 'good' }) '')
                 (New-Tile 'Needs review' (@($v11.Cis | Where-Object { $_.Result -eq 'Review' }).Count) 'judgement calls' 'info' '')
                 (New-Tile 'Not assessed' (@($v11.Cis | Where-Object { $_.Result -eq 'Not assessed' }).Count) 'data not available' 'na' '')
             ); Sections = @(
                 New-Section 'Cis' 'CIS controls' $v11.Cis 'Based on CIS Microsoft 365 Foundations Benchmark v4. AEV only reads data, so controls that need Exchange or Teams PowerShell are shown as Not assessed. Use this as a guide, not an audit.'
+                New-Section 'Frameworks' 'Frameworks at a glance' $fw.Summary 'How the tenant measures up against each framework AEV maps its checks to.'
+                New-Section 'CyberEssentials' 'Cyber Essentials' $fw.CE 'AEV checks mapped to the five Cyber Essentials control areas. Use it as evidence for your self-assessment, not as a certificate.'
+                New-Section 'Scuba' 'CISA SCuBA baseline' $fw.Scuba 'Aligned to the CISA SCuBA Microsoft 365 baselines, using CISA control IDs. Check the current baseline version before relying on it.'
+                New-Section 'ZeroTrust' 'Zero Trust pillars' $fw.Zt 'Findings grouped by Microsoft Zero Trust pillar.'
                 New-Section 'Plugins' 'Custom checks' $v11.Plugins 'Your own checks from the plug-ins folder (Settings > Custom checks).'
             ) }
         $ci = [array]::IndexOf(@($pages | ForEach-Object { $_.Name }), 'Changes')
@@ -3765,7 +4153,7 @@ function Get-SafeFileName { param([string]$Text) (($Text -replace '[^\w\-]+', '-
 # tooling: tenant and run details at the top, then every page and table AEV shows. Internal
 # fields (names starting with _) are left out. -Format JsonRaw still writes the internal model.
 # ---------------------------------------------------------------------------------------------
-$AevExportSchemaVersion = 1
+$AevExportSchemaVersion = 2
 function ConvertTo-AevExportValue {
     param($Value)
     if ($null -eq $Value) { return $null }
@@ -3785,6 +4173,7 @@ function ConvertTo-AevExportRow {
     foreach ($pr in $Row.PSObject.Properties) { if ($pr.Name -notlike '_*') { $o[$pr.Name] = ConvertTo-AevExportValue $pr.Value } }
     $o
 }
+function Get-AevFindingRows { param($Model) $r = Get-ModelSectionRows $Model 'HealthChecks'; $r }
 function ConvertTo-AevExportObject {
     param($Model)
     $m = $Model
@@ -3804,6 +4193,7 @@ function ConvertTo-AevExportObject {
                 [ordered]@{
                     name     = "$($pg.Name)"
                     subtitle = "$($pg.Subtitle)"
+                    tiles    = @(foreach ($t in @($pg.Tiles | Where-Object { $_ })) { [ordered]@{ title = "$($t.Title)"; value = "$($t.Value)"; detail = "$($t.Sub)"; state = "$($t.State)" } })
                     sections = @(foreach ($sec in @($pg.Sections | Where-Object { $_ })) {
                             $rows = @($sec.Rows | Where-Object { $null -ne $_ })
                             [ordered]@{
@@ -3817,6 +4207,13 @@ function ConvertTo-AevExportObject {
                         })
                 }
             })
+        # schema 2: findings with their guidance, snapshot history for trends, and the Conditional Access
+        # model the 360 pages and What If use
+        findings      = @(foreach ($f in (Get-AevFindingRows $m)) {
+                [ordered]@{ severity = "$($f.Severity)"; area = "$($f.Area)"; finding = "$($f.Finding)"; detail = "$($f.Detail)"; why = "$($f._Why)"; how = "$($f._How)"; doc = "$($f._Doc)"; powershell = "$($f._Ps)" }
+            })
+        history       = $(if ($m.History) { ConvertTo-AevExportValue $m.History } else { @() })
+        caModel       = $(if ($m.CaEval) { ConvertTo-AevExportValue $m.CaEval } else { $null })
     }
 }
 function ConvertTo-AevJson {
@@ -11491,7 +11888,221 @@ $script:SelfTestTimer.Add_Tick({
     })
 
 # ---------------------------------------------------------------------------------------------
-# Start
+# AEV 2.0 interface: the same collector, drawn with HTML in WebView2 from the ui folder.
+# The page talks to PowerShell only through WebView2 web messages (Invoke-AevUiMessage).
+# -ClassicUI, a missing WebView2 runtime or a failed start falls back to the 1.x interface.
+# ---------------------------------------------------------------------------------------------
+$script:UiDir = Join-Path $script:AppDir 'ui'
+$script:Wv2LibDirs = @((Join-Path $script:AppDir 'lib\webview2'), (Join-Path $env:LOCALAPPDATA 'AEV\lib\webview2'))
+$script:V2Failed = $false
+function Import-AevWebView2 {
+    if ('Microsoft.Web.WebView2.Wpf.WebView2' -as [type]) { return $true }
+    foreach ($d in $script:Wv2LibDirs) {
+        $core = Join-Path $d 'Microsoft.Web.WebView2.Core.dll'; $wpf = Join-Path $d 'Microsoft.Web.WebView2.Wpf.dll'
+        if (-not ((Test-Path $core) -and (Test-Path $wpf))) { continue }
+        try {
+            Add-Type -Path $core; Add-Type -Path $wpf
+            $arch = if ([Environment]::Is64BitProcess) { 'win-x64' } else { 'win-x86' }
+            $native = Join-Path $d "runtimes\$arch\native"
+            if (Test-Path (Join-Path $native 'WebView2Loader.dll')) { [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::SetLoaderDllFolderPath($native) }
+            return $true
+        }
+        catch { Write-AevLog "WebView2 could not be loaded from $d`: $($_.Exception.Message)" }
+    }
+    $false
+}
+function Test-AevV2 {
+    if (-not (Test-Path (Join-Path $script:UiDir 'index.html'))) { return $false }
+    if (-not (Import-AevWebView2)) { return $false }
+    try { [bool][Microsoft.Web.WebView2.Core.CoreWebView2Environment]::GetAvailableBrowserVersionString() } catch { $false }
+}
+function Send-AevUi {
+    param([hashtable]$Message)
+    if ($script:V2Core) { $script:V2Core.PostWebMessageAsJson(($Message | ConvertTo-Json -Depth 6 -Compress)) }
+}
+function Send-AevUiModel {
+    if (-not $script:Model -or -not $script:V2Core) { return }
+    $data = ConvertTo-AevExportObject $script:Model
+    $data['demo'] = [bool]$script:DemoMode
+    $script:V2Core.PostWebMessageAsJson('{"type":"model","data":' + ($data | ConvertTo-Json -Depth 12 -Compress) + '}')
+}
+function Stop-AevV2Collection {
+    if ($script:V2Timer) { $script:V2Timer.Stop() }
+    if ($script:Job) { try { $script:Job.PS.Stop() } catch { }; try { $script:Job.PS.Dispose(); $script:Job.RS.Close(); $script:Job.RS.Dispose() } catch { }; $script:Job = $null }
+}
+function Start-AevV2Collection {
+    param([switch]$Demo)
+    Stop-AevV2Collection
+    $script:DemoMode = [bool]$Demo
+    $ctx = $null
+    if (-not $script:DemoMode) { $ctx = Get-MgContext; if (-not $ctx) { Send-AevUi @{ type = 'welcome' }; return } }
+    $cfg = @{
+        Demo = [bool]$script:DemoMode; Delegated = (-not $script:DemoMode -and "$($ctx.AuthType)" -eq 'Delegated')
+        Token = $(if ($script:DemoMode) { $null } else { Get-GraphToken }); Account = $(if ($script:DemoMode) { 'alex.morgan@harbourline.example' } else { $ctx.Account }); Version = $AppVersion
+        InactiveDays = [int](Get-AevSetting 'InactiveDays'); StaleDeviceDays = [int](Get-AevSetting 'StaleDeviceDays'); CredDays = [int](Get-AevSetting 'CredentialExpiryDays')
+        Prices = Get-AevPrices; Currency = "$($script:Settings.Currency)"; BreakGlass = "$($script:Settings.BreakGlass)"
+        SnapshotDir = $(if ($script:DemoMode) { $null } else { $HistoryDir }); PluginDir = $(if ($script:DemoMode) { $null } else { $PluginDir })
+    }
+    $script:Sync = [hashtable]::Synchronized(@{ Status = 'Starting...'; Step = 0; Total = 40; Done = $false; Model = $null; Fatal = $null; Errors = @{}; Notes = New-Object System.Collections.ArrayList; SignInAvailable = $false; OwnersAvailable = $false })
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'MTA'; $rs.ThreadOptions = 'ReuseThread'; $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript($CollectorScript.ToString()).AddArgument($script:Sync).AddArgument($cfg)
+    $script:Job = @{ PS = $ps; RS = $rs; Handle = $ps.BeginInvoke() }
+    if (-not $script:V2Timer) {
+        $script:V2Timer = [Windows.Threading.DispatcherTimer]::new()
+        $script:V2Timer.Interval = [TimeSpan]::FromMilliseconds(250)
+        $script:V2Timer.Add_Tick({
+                try {
+                    $s = $script:Sync; if (-not $s) { $script:V2Timer.Stop(); return }
+                    $pct = [int][math]::Min(100, 100.0 * $s.Step / [math]::Max(1, $s.Total))
+                    Send-AevUi @{ type = 'progress'; text = "$($s.Status)"; pct = $pct }
+                    if (-not $s.Done) { return }
+                    $script:V2Timer.Stop()
+                    try { $script:Job.PS.EndInvoke($script:Job.Handle) | Out-Null } catch { }
+                    try { $script:Job.PS.Dispose(); $script:Job.RS.Close(); $script:Job.RS.Dispose() } catch { }
+                    $script:Job = $null
+                    if ($s.Fatal) { Send-AevUi @{ type = 'welcome'; error = "AEV could not read the estate: $($s.Fatal)" }; return }
+                    $script:Model = $s.Model
+                    Send-AevUiModel
+                }
+                catch { Write-AevLog "V2 timer: $($_.Exception.Message)"; $script:V2Timer.Stop() }
+            })
+    }
+    $script:V2Timer.Start()
+}
+function Invoke-AevV2SignIn {
+    if ($script:GraphModuleMissing) { Send-AevUi @{ type = 'welcome'; error = 'The Microsoft.Graph.Authentication module is not installed. Restart AEV and choose Yes to install it, or explore the demo.' }; return }
+    $t = Get-AevSetting 'TenantId'; $c = Get-AevSetting 'ClientId'
+    try {
+        Assert-AevTenantForClient $t $c
+        $params = @{ Scopes = (Get-AevSignInScopes $c); NoWelcome = $true; ErrorAction = 'Stop' }
+        if ($t) { $params['TenantId'] = $t }
+        if ($c) { $params['ClientId'] = $c }
+        Send-AevUi @{ type = 'progress'; text = 'Waiting for you to sign in...'; pct = 0 }
+        Use-AevBrowserSignIn { Connect-MgGraph @params }
+    }
+    catch {
+        $hint = Get-AevSignInHint "$($_.Exception.Message) $($_.ErrorDetails.Message)"
+        Send-AevUi @{ type = 'welcome'; error = "$($_.Exception.Message) $hint".Trim() }; return
+    }
+    Start-AevV2Collection
+}
+function Export-AevEvidencePack {
+    # Cyber Essentials evidence pack: one page per control area with the result and the evidence AEV found.
+    if (-not $script:Model) { return }
+    $m = $script:Model
+    $rows = Get-ModelSectionRows $m 'CyberEssentials'
+    $areas = @($rows | ForEach-Object { $_.Area } | Select-Object -Unique)
+    $body = foreach ($a in $areas) {
+        $rs = @($rows | Where-Object { $_.Area -eq $a })
+        "<section><h2>$(ConvertTo-HtmlText $a)</h2><table><tr><th>Requirement</th><th>Result</th><th>Evidence</th></tr>" + (($rs | ForEach-Object { "<tr><td>$(ConvertTo-HtmlText $_.Requirement)</td><td class='r-$($_.Result -replace ' ', '')'>$(ConvertTo-HtmlText $_.Result)</td><td>$(ConvertTo-HtmlText $_.Evidence)</td></tr>" }) -join '') + '</table></section>'
+    }
+    $html = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>Cyber Essentials evidence - $(ConvertTo-HtmlText $m.TenantName)</title><style>body{font-family:'Segoe UI',sans-serif;margin:36px;color:#1b1b1b}h1{font-size:24px;margin:0}h2{font-size:16px;margin:24px 0 8px}.sub{color:#5c5c5c;margin:4px 0 20px}table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{border-bottom:1px solid #e5e5e5;padding:7px 8px;text-align:left;vertical-align:top}th{color:#5c5c5c}.r-Pass{color:#0F7B0F;font-weight:600}.r-Fail{color:#C42B1C;font-weight:600}.r-Review{color:#9D5D00;font-weight:600}footer{margin-top:28px;color:#8a8a8a;font-size:11.5px}</style></head><body><h1>Cyber Essentials evidence pack</h1><div class='sub'>$(ConvertTo-HtmlText $m.TenantName) &middot; $($m.Collected.ToString('d MMMM yyyy, HH:mm'))</div>$($body -join '')<footer>Generated by AEV $AppVersion from read-only data. Evidence for a self-assessment, not a certificate.</footer></body></html>"
+    $dlg = [Microsoft.Win32.SaveFileDialog]::new()
+    $dlg.Filter = 'PDF document (*.pdf)|*.pdf'
+    $dlg.FileName = 'AEV-{0}-cyber-essentials-{1}.pdf' -f (Get-SafeFileName $m.TenantName), (Get-Date -Format 'yyyyMMdd')
+    if (-not $dlg.ShowDialog($script:V2Win)) { return }
+    $html = Add-AevBranding $html
+    try { Export-AevPdf $html $dlg.FileName }
+    catch { $alt = [IO.Path]::ChangeExtension($dlg.FileName, '.html'); [IO.File]::WriteAllText($alt, $html, [Text.UTF8Encoding]::new($false)); Start-Process $alt }
+    Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" }
+}
+function Invoke-AevUiMessage {
+    param([string]$Json)
+    $m = $Json | ConvertFrom-Json
+    switch ("$($m.type)") {
+        'ready' {
+            if ($script:Model) { Send-AevUiModel }
+            elseif ($Demo) { Start-AevV2Collection -Demo }
+            elseif (Get-MgContext) { Start-AevV2Collection }
+            else { Send-AevUi @{ type = 'welcome' } }
+        }
+        'demo' { Start-AevV2Collection -Demo }
+        'signIn' { Invoke-AevV2SignIn }
+        'signOut' { Stop-AevV2Collection; Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null; $script:Model = $null; Send-AevUi @{ type = 'welcome' } }
+        'refresh' { if ($script:DemoMode) { Start-AevV2Collection -Demo } elseif (Get-MgContext) { Start-AevV2Collection } else { Send-AevUi @{ type = 'welcome' } } }
+        'window' {
+            switch ("$($m.action)") {
+                'drag' { try { $script:V2Win.DragMove() } catch { } }
+                'min' { $script:V2Win.WindowState = 'Minimized' }
+                'max' { $script:V2Win.WindowState = $(if ($script:V2Win.WindowState -eq 'Maximized') { 'Normal' } else { 'Maximized' }) }
+                'close' { $script:V2Win.Close() }
+            }
+        }
+        'openUrl' { if ("$($m.url)" -match '^https://[^\s"]+$') { Start-Process "$($m.url)" } }
+        'openPortal' {
+            $u = switch ("$($m.kind)") {
+                'user' { "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers/menuId/?search=$([uri]::EscapeDataString("$($m.upn)"))" }
+                'device' { "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/allDevices?search=$([uri]::EscapeDataString("$($m.name)"))" }
+                'app' { if ($m.appId) { "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/$($m.appId)" } else { 'https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview' } }
+                default { 'https://entra.microsoft.com' }
+            }
+            Start-Process $u
+        }
+        'export' {
+            $Window = $script:V2Win
+            switch ("$($m.kind)") {
+                'Credentials' { Export-CredentialReport }
+                'EvidencePack' { Export-AevEvidencePack }
+                default { if ("$($m.kind)" -in 'Html', 'Pdf', 'Xlsx', 'Board', 'Json', 'Md') { Export-Report "$($m.kind)" } }
+            }
+        }
+        'saveFile' {
+            $dlg = [Microsoft.Win32.SaveFileDialog]::new()
+            $dlg.FileName = Get-SafeFileName ([IO.Path]::GetFileNameWithoutExtension("$($m.name)")); $dlg.DefaultExt = '.csv'
+            $dlg.Filter = 'CSV file (*.csv)|*.csv'
+            if ($dlg.ShowDialog($script:V2Win)) { [IO.File]::WriteAllText($dlg.FileName, "$($m.text)", [Text.UTF8Encoding]::new($true)); Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" } }
+        }
+        'saveState' { try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; ($m.state | ConvertTo-Json -Depth 8) | Set-Content -Path (Join-Path $SettingsDir 'v2-state.json') -Encoding UTF8 } catch { } }
+        'theme' { }
+        'tvMode' { $script:V2Win.WindowState = 'Maximized'; Send-AevUi @{ type = 'toast'; text = 'TV mode: press F11 or Esc to leave' } }
+        'addTenant' { $Window = $script:V2Win; try { Show-OtherTenantDialog } catch { Write-AevLog "addTenant: $($_.Exception.Message)" } }
+        'scheduleWizard' { $Window = $script:V2Win; try { Show-ScheduleDialog } catch { Write-AevLog "schedule: $($_.Exception.Message)" } }
+        'classic' { $script:V2Failed = $true; $script:V2Win.Close() }
+        default { Write-AevLog "Unknown UI message: $($m.type)" }
+    }
+}
+function Show-AevV2Shell {
+    Add-Type -AssemblyName System.Drawing
+    $win = [Windows.Window]::new()
+    $win.Title = "$AppName - $AppFullName"; $win.Width = 1480; $win.Height = 940; $win.MinWidth = 1024; $win.MinHeight = 640
+    $win.WindowStartupLocation = 'CenterScreen'
+    $win.Background = [Windows.Media.BrushConverter]::new().ConvertFromString('#EEF1F5')
+    try { $win.Icon = $Window.Icon } catch { }
+    $chrome = [System.Windows.Shell.WindowChrome]::new()
+    $chrome.CaptionHeight = 0; $chrome.ResizeBorderThickness = [Windows.Thickness]::new(6); $chrome.GlassFrameThickness = [Windows.Thickness]::new(0); $chrome.UseAeroCaptionButtons = $false; $chrome.CornerRadius = [Windows.CornerRadius]::new(8)
+    [System.Windows.Shell.WindowChrome]::SetWindowChrome($win, $chrome)
+    $wv = [Microsoft.Web.WebView2.Wpf.WebView2]::new()
+    $cp = [Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties]::new()
+    $cp.UserDataFolder = Join-Path $env:LOCALAPPDATA 'AEV\WebView2'
+    $wv.CreationProperties = $cp
+    $wv.DefaultBackgroundColor = [System.Drawing.Color]::FromArgb(255, 238, 241, 245)
+    $win.Content = $wv
+    $script:V2Win = $win; $script:V2View = $wv; $script:V2Core = $null
+    $wv.Add_CoreWebView2InitializationCompleted({
+            param($snd, $e)
+            if (-not $e.IsSuccess) { Write-AevLog "WebView2 start failed: $($e.InitializationException.Message)"; $script:V2Failed = $true; $script:V2Win.Close(); return }
+            $c = $script:V2View.CoreWebView2; $script:V2Core = $c
+            $c.SetVirtualHostNameToFolderMapping('aev.app', $script:UiDir, [Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind]::Deny)
+            $dev = [bool]$env:AEV_DEVTOOLS
+            $c.Settings.AreDevToolsEnabled = $dev; $c.Settings.AreDefaultContextMenusEnabled = $dev; $c.Settings.IsStatusBarEnabled = $false; $c.Settings.AreBrowserAcceleratorKeysEnabled = $dev
+            $c.add_NewWindowRequested({ param($s2, $a) $a.Handled = $true; if ("$($a.Uri)" -match '^https://') { Start-Process "$($a.Uri)" } })
+            $c.add_NavigationStarting({ param($s2, $a) if ("$($a.Uri)" -notlike 'https://aev.app/*') { $a.Cancel = $true; if ("$($a.Uri)" -match '^https://') { Start-Process "$($a.Uri)" } } })
+            $c.add_WebMessageReceived({ param($s2, $a) try { Invoke-AevUiMessage $a.WebMessageAsJson } catch { Write-AevLog "UI message failed: $($_.Exception.Message)"; Send-AevUi @{ type = 'toast'; text = "Something went wrong: $($_.Exception.Message)" } } })
+            $c.Navigate('https://aev.app/index.html')
+        })
+    $win.Add_Loaded({ [void]$script:V2View.EnsureCoreWebView2Async() })
+    $win.Add_Closing({ Stop-AevV2Collection })
+    [void]$win.ShowDialog()
+}
+
+if (-not $ClassicUI -and -not $SelfTest -and (Test-AevV2)) {
+    Show-AevV2Shell
+    if (-not $script:V2Failed) { return }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Start (classic 1.x interface)
 # ---------------------------------------------------------------------------------------------
 $script:PageTiles = @{}
 $script:Hwnd = [IntPtr]::Zero
