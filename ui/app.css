@@ -436,7 +436,12 @@ pre.code .k { color: #7EB6FF; } pre.code .s { color: #96E0B0; } pre.code .c { co
 
 /* welcome / progress */
 .welcome { display: grid; place-items: center; min-height: 100%; padding: 40px; }
-.w-card { max-width: 640px; text-align: center; }
+.w-card { max-width: 720px; text-align: center; }
+.app.bare { grid-template-columns: 0 1fr; }
+.app.bare .sidebar { display: none; }
+.app.bare .main { grid-column: 1 / -1; border-left: 0; border-top-left-radius: 0; }
+.app.bare .search { visibility: hidden; }
+.app.bare #refreshBtn, .app.bare #bellBtn, .app.bare #settingsBtn { display: none; }
 .logo.big { width: 76px; height: 76px; border-radius: 22px; margin: 0 auto 24px; }
 .logo.big svg { width: 42px; height: 42px; }
 .w-card h1 { font-family: var(--display); font-size: 32px; font-weight: 600; letter-spacing: -.5px; margin: 0 0 10px; }

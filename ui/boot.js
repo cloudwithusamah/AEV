@@ -10,6 +10,7 @@
 
   function load(d) {
     const first = !Store.d;
+    $('#app').classList.remove('bare');
     Store.load(d);
     if (d.demo) { seedDemoTracker(); Tracker.persist(); }
     $('#tenantPill').style.visibility = '';
@@ -27,7 +28,7 @@
 
   // Before there is a model: the welcome screen
   function showWelcome(error) {
-    $('#sidebar').innerHTML = '';
+    $('#sidebar').innerHTML = ''; $('#app').classList.add('bare');
     $('#main').innerHTML = `<div class="welcome"><div class="w-card">
       <div class="logo big" aria-hidden="true">${$('.logo').innerHTML}</div>
       <h1>Your whole Microsoft estate, in one window</h1>
@@ -53,7 +54,7 @@
       if (text && this.steps[this.steps.length - 1] !== text) this.steps.push(text);
       if (Store.d) { const l = $('#liveState'); if (l) { l.classList.add('busy'); l.querySelector('span').textContent = `Refreshing: ${text.toLowerCase()} (${Math.round(pct || 0)}%)`; } return; }
       let p = $('#progressView');
-      if (!p) { $('#sidebar').innerHTML = ''; $('#main').innerHTML = `<div class="welcome" id="progressView"><div class="w-card"><div class="logo big" aria-hidden="true">${$('.logo').innerHTML}</div><h1>Reading your estate</h1><p id="pText"></p><div class="progress-track"><i id="pBar" style="width:0%"></i></div><div class="steps" id="pSteps"></div><p class="faint" style="font-size:12.5px;margin-top:20px">AEV only reads. A large tenant takes a few minutes the first time, then refreshes are quicker.</p></div></div>`; }
+      if (!p) { $('#sidebar').innerHTML = ''; $('#app').classList.add('bare'); $('#main').innerHTML = `<div class="welcome" id="progressView"><div class="w-card"><div class="logo big" aria-hidden="true">${$('.logo').innerHTML}</div><h1>Reading your estate</h1><p id="pText"></p><div class="progress-track"><i id="pBar" style="width:0%"></i></div><div class="steps" id="pSteps"></div><p class="faint" style="font-size:12.5px;margin-top:20px">AEV only reads. A large tenant takes a few minutes the first time, then refreshes are quicker.</p></div></div>`; }
       $('#pText').textContent = text; $('#pBar').style.width = (pct || 0) + '%';
       const recent = this.steps.slice(-12);
       $('#pSteps').innerHTML = recent.map((s, i) => `<div class="${i === recent.length - 1 ? 'now' : 'done'}">${i === recent.length - 1 ? icon('refresh', 14) : icon('check', 14)}${esc(s.replace(/^Reading /, ''))}</div>`).join('');
