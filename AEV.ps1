@@ -314,7 +314,17 @@ $Scopes = @(
     'TeamworkDevice.Read.All'
     'InformationProtectionPolicy.Read'
     'ConsentRequest.Read.All'
+    'AccessReview.Read.All'
 )
+# Write scopes, asked for one at a time and only when an admin turns actions on and runs one.
+# AEV never requests them at sign-in, so a read-only install never holds them.
+$ActionScopes = [ordered]@{
+    block = 'User.EnableDisableAccount.All'; unblock = 'User.EnableDisableAccount.All'; revoke = 'User.RevokeSessions.All'
+    resetMfa = 'UserAuthenticationMethod.ReadWrite.All'; tap = 'UserAuthenticationMethod.ReadWrite.All'
+    removeLicences = 'LicenseAssignment.ReadWrite.All'; removeGroups = 'GroupMember.ReadWrite.All'
+    retire = 'DeviceManagementManagedDevices.PrivilegedOperations.All'; wipe = 'DeviceManagementManagedDevices.PrivilegedOperations.All'; sync = 'DeviceManagementManagedDevices.PrivilegedOperations.All'
+    removeSecret = 'Application.ReadWrite.All'; caTemplate = 'Policy.ReadWrite.ConditionalAccess'
+}
 # MailboxSettings.Read is only useful app-only (Graph lets a delegated sign-in read just your own
 # inbox rules), so it's never requested at an interactive sign-in. Grant it as an application permission.
 $AppOnlyScopes = @('MailboxSettings.Read')
@@ -358,6 +368,7 @@ $PluginDir    = Join-Path $SettingsDir 'checks'
 $SettingsPath = Join-Path $SettingsDir 'settings.json'
 $script:Settings = [ordered]@{
     Theme                = 'System'
+    ActionsEnabled       = $false
     InactiveDays         = 90
     StaleDeviceDays      = 30
     CredentialExpiryDays = 60
@@ -1171,6 +1182,48 @@ $CollectorScript = {
             "selector1._domainkey.$dom" = 'selector1-harbourline-example._domainkey.harbourline.onmicrosoft.com'
             "selector2._domainkey.$dom" = 'selector2-harbourline-example._domainkey.harbourline.onmicrosoft.com'
         }
+        # ---- 2.0 round 3 demo data: sign-in errors, Entra access settings, policy audit trail ---------
+        $errMix = @(50126, 50126, 50126, 50126, 50126, 50126, 50074, 50074, 50074, 500121, 500121, 500121, 53003, 53003, 50140, 50140, 50053, 53000, 53000, 50076, 70043, 50057, 65001, 50055, 50079)
+        foreach ($s in $D.SignIns) { if ($s.status.errorCode -ne 0 -and $s.clientAppUsed -ne 'Authenticated SMTP') { $s.status.errorCode = Pick $errMix } }
+        $hq = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.ipNamedLocation'; id = NewId; displayName = 'Head office'; isTrusted = $true; ipRanges = @([pscustomobject]@{ cidrAddress = '203.0.113.0/26' }, [pscustomobject]@{ cidrAddress = '198.51.100.40/29' }) }
+        $D.NamedLocations = @(
+            $hq
+            [pscustomobject]@{ '@odata.type' = '#microsoft.graph.ipNamedLocation'; id = NewId; displayName = 'Data centre egress'; isTrusted = $true; ipRanges = @([pscustomobject]@{ cidrAddress = '192.0.2.16/28' }) }
+            [pscustomobject]@{ '@odata.type' = '#microsoft.graph.countryNamedLocation'; id = NewId; displayName = 'Blocked countries'; countriesAndRegions = @('KP', 'IR', 'RU', 'BY', 'SY'); includeUnknownCountriesAndRegions = $true }
+            [pscustomobject]@{ '@odata.type' = '#microsoft.graph.countryNamedLocation'; id = NewId; displayName = 'Travel allowed'; countriesAndRegions = @('GB', 'IE', 'US', 'SG', 'AE', 'FR'); includeUnknownCountriesAndRegions = $false }
+        )
+        $D.AuthStrengths = @(
+            [pscustomobject]@{ id = '00000000-0000-0000-0000-000000000002'; displayName = 'Multifactor authentication'; policyType = 'builtIn'; allowedCombinations = @('windowsHelloForBusiness', 'fido2', 'x509CertificateMultiFactor', 'deviceBasedPush', 'temporaryAccessPassOneTime', 'password,microsoftAuthenticatorPush', 'password,softwareOath', 'password,sms', 'password,voice') }
+            [pscustomobject]@{ id = '00000000-0000-0000-0000-000000000003'; displayName = 'Passwordless MFA'; policyType = 'builtIn'; allowedCombinations = @('windowsHelloForBusiness', 'fido2', 'x509CertificateMultiFactor', 'deviceBasedPush') }
+            [pscustomobject]@{ id = '00000000-0000-0000-0000-000000000004'; displayName = 'Phishing-resistant MFA'; policyType = 'builtIn'; allowedCombinations = @('windowsHelloForBusiness', 'fido2', 'x509CertificateMultiFactor') }
+            [pscustomobject]@{ id = NewId; displayName = 'Admins - FIDO2 only'; policyType = 'custom'; allowedCombinations = @('fido2') }
+        )
+        $D.CrossTenant = [pscustomobject]@{
+            b2bCollaborationInbound = [pscustomobject]@{ usersAndGroups = [pscustomobject]@{ accessType = 'allowed'; targets = @([pscustomobject]@{ target = 'AllUsers' }) } }
+            b2bCollaborationOutbound = [pscustomobject]@{ usersAndGroups = [pscustomobject]@{ accessType = 'allowed'; targets = @([pscustomobject]@{ target = 'AllUsers' }) } }
+            b2bDirectConnectInbound = [pscustomobject]@{ usersAndGroups = [pscustomobject]@{ accessType = 'blocked'; targets = @([pscustomobject]@{ target = 'AllUsers' }) } }
+            b2bDirectConnectOutbound = [pscustomobject]@{ usersAndGroups = [pscustomobject]@{ accessType = 'blocked'; targets = @([pscustomobject]@{ target = 'AllUsers' }) } }
+            inboundTrust = [pscustomobject]@{ isMfaAccepted = $false; isCompliantDeviceAccepted = $false; isHybridAzureADJoinedDeviceAccepted = $false }
+        }
+        $D.CrossTenantPartners = @([pscustomobject]@{ tenantId = NewId; inboundTrust = [pscustomobject]@{ isMfaAccepted = $true; isCompliantDeviceAccepted = $true } }, [pscustomobject]@{ tenantId = NewId; inboundTrust = [pscustomobject]@{ isMfaAccepted = $true; isCompliantDeviceAccepted = $false } })
+        $D.AccessReviews = @(
+            [pscustomobject]@{ id = NewId; displayName = 'Quarterly review - Global Administrators'; status = 'InProgress'; createdDateTime = (Iso 120); settings = [pscustomobject]@{ recurrence = [pscustomobject]@{ pattern = [pscustomobject]@{ type = 'absoluteMonthly'; interval = 3 } }; autoApplyDecisionsEnabled = $true; defaultDecision = 'Deny' } }
+            [pscustomobject]@{ id = NewId; displayName = 'Guests in Teams - every 6 months'; status = 'Completed'; createdDateTime = (Iso 400); settings = [pscustomobject]@{ recurrence = [pscustomobject]@{ pattern = [pscustomobject]@{ type = 'absoluteMonthly'; interval = 6 } }; autoApplyDecisionsEnabled = $false; defaultDecision = 'None' } }
+        )
+        foreach ($cp in $D.CompliancePolicies) { if ($cp.'@odata.type' -match 'windows10') { $cp | Add-Member osMinimumVersion '10.0.22631' -Force; $cp | Add-Member bitLockerEnabled $true -Force; $cp | Add-Member secureBootEnabled $true -Force } }
+        $act = { param($Who, $What, $Target, $Hours, $Cat = 'Policy') [pscustomobject]@{ id = NewId; category = $Cat; activityDisplayName = $What; activityDateTime = $now.AddHours(-$Hours).ToString('o'); result = 'success'; initiatedBy = [pscustomobject]@{ user = [pscustomobject]@{ userPrincipalName = $Who.userPrincipalName; displayName = $Who.displayName } }; targetResources = @([pscustomobject]@{ displayName = $Target }) } }
+        $D.PolicyAudit = @(
+            (& $act $priya 'Update conditional access policy' 'CA004 - Require compliant device (Windows)' 5.4)
+            (& $act $tom 'Update conditional access policy' 'CA001 - Require MFA for all users' 19.2)
+            (& $act $priya 'Add conditional access policy' 'CA007 - Sign-in frequency on unmanaged devices' 30.5)
+            (& $act $tom 'Delete conditional access policy' 'CA010 - Sales pilot require MFA' 52.1)
+            (& $act $tom 'Update named location' 'Head office' 74.6)
+            (& $act $priya 'Authentication Methods Policy Update' 'Authentication Methods Policy' 99.3)
+        )
+        $D.IntuneAudit = @(
+            [pscustomobject]@{ id = NewId; activityDateTime = $now.AddHours(-27.8).ToString('o'); activityType = 'Patch DeviceCompliancePolicy'; activityOperationType = 'Patch'; actor = [pscustomobject]@{ userPrincipalName = $priya.userPrincipalName }; resources = @([pscustomobject]@{ displayName = 'Windows - Baseline compliance' }) }
+            [pscustomobject]@{ id = NewId; activityDateTime = $now.AddHours(-61.3).ToString('o'); activityType = 'Delete DeviceConfiguration'; activityOperationType = 'Delete'; actor = [pscustomobject]@{ userPrincipalName = $tom.userPrincipalName }; resources = @([pscustomobject]@{ displayName = 'Windows - Legacy Wi-Fi profile' }) }
+        )
         $D
     }
 
@@ -1184,6 +1237,13 @@ $CollectorScript = {
         $p = ($Path -replace '^https://graph\.microsoft\.com/', '')
         $V = { param($Items) [pscustomobject]@{ value = @($Items) } }
         switch -Regex ($p) {
+            'namedLocations' { return (& $V $D.NamedLocations) }
+            'authenticationStrengthPolicies' { return (& $V $D.AuthStrengths) }
+            'crossTenantAccessPolicy/partners' { return (& $V $D.CrossTenantPartners) }
+            'crossTenantAccessPolicy/default' { return $D.CrossTenant }
+            'accessReviews/definitions' { return (& $V $D.AccessReviews) }
+            "category eq 'Policy'" { return (& $V $D.PolicyAudit) }
+            'deviceManagement/auditEvents' { return (& $V $D.IntuneAudit) }
             'applePushNotificationCertificate' { return $D.Apns }
             'depOnboardingSettings' { return (& $V $D.Dep) }
             'vppTokens' { return (& $V $D.Vpp) }
@@ -1853,6 +1913,20 @@ $CollectorScript = {
         Step 'PIM activations' {
             $since = [datetime]::UtcNow.AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ssZ')
             , (Invoke-Graph "v1.0/auditLogs/directoryAudits?`$filter=category eq 'RoleManagement' and activityDisplayName eq 'Add member to role completed (PIM activation)' and activityDateTime ge $since&`$top=999" -All -Max 2000)
+        }
+        # ---- 2.0 round 3: Entra access settings and the audit trail behind config history ----------
+        Step 'Named locations' { , (Invoke-Graph 'v1.0/identity/conditionalAccess/namedLocations' -All) }
+        Step 'Auth strengths' { , (Invoke-Graph 'v1.0/policies/authenticationStrengthPolicies' -All) }
+        Step 'Cross-tenant access' { Invoke-Graph 'v1.0/policies/crossTenantAccessPolicy/default' }
+        Step 'Cross-tenant partners' { , (Invoke-Graph 'v1.0/policies/crossTenantAccessPolicy/partners' -All) }
+        Step 'Access reviews' { , (Invoke-Graph 'v1.0/identityGovernance/accessReviews/definitions' -All -Max 500) }
+        Step 'Policy audit' {
+            $since = [datetime]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            , (Invoke-Graph "v1.0/auditLogs/directoryAudits?`$filter=category eq 'Policy' and activityDateTime ge $since&`$top=999" -All -Max 2000)
+        }
+        Step 'Intune audit' {
+            $since = [datetime]::UtcNow.AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            , (Invoke-Graph "v1.0/deviceManagement/auditEvents?`$filter=activityDateTime ge $since" -All -Max 2000)
         }
         Step 'Authorization policy' { Invoke-Graph 'v1.0/policies/authorizationPolicy' }
         Step 'Admin consent policy' { Invoke-Graph 'v1.0/policies/adminConsentRequestPolicy' }
@@ -3254,6 +3328,202 @@ $CollectorScript = {
             }
         }
 
+        # ---- 2.0 round 3: sign-in errors explained, Entra access settings, config history ------------
+        $v3 = @{ SignInLog = @(); SignInErrors = @(); ConfigChanges = @(); ConfigAudit = @(); NamedLocations = @(); AuthStrengths = @(); CrossTenant = @(); AccessReviews = @() }
+        $Aadsts = @{
+            '50126' = @('Wrong user name or password', 'Check the account name, then reset the password if the user has forgotten it. Lots of these from one place can be password spraying.')
+            '50053' = @('Account locked by smart lockout', 'Too many bad passwords. It unlocks on its own; check the sign-in locations if the user did not cause it.')
+            '50057' = @('Account is disabled', 'The account is blocked from signing in. Expected for leavers; re-enable only if it was blocked by mistake.')
+            '50055' = @('Password has expired', 'The user must change their password, or reset it for them.')
+            '50056' = @('No password set for the account', 'Set a password or use a passwordless method.')
+            '50034' = @('User does not exist in this tenant', 'Typo in the user name, or the account was deleted or renamed.')
+            '50020' = @('User from another tenant is not a guest here', 'Invite the person as a guest, or have them sign in with the account that was invited.')
+            '50074' = @('MFA prompt was not completed', 'Usually harmless: the user closed the prompt or their session moved on. Repeated ones can mean MFA fatigue.')
+            '50076' = @('MFA required because of location or policy', 'The user was asked for MFA and did not finish. Check Conditional Access if it keeps happening.')
+            '50079' = @('User must register for MFA', 'The user has to set up a method. Issue a Temporary Access Pass to help them register.')
+            '50072' = @('User must enrol for a second factor', 'The user has to set up a method. Issue a Temporary Access Pass to help them register.')
+            '500121' = @('MFA failed or was denied', 'The user denied or did not approve the prompt. If they did not sign in, reset their password and revoke sessions.')
+            '50097' = @('Device authentication required', 'The device must be registered or joined to Entra ID.')
+            '50105' = @('User is not assigned to the app', 'Add the user or one of their groups to the enterprise app, or turn off assignment required.')
+            '50125' = @('Sign-in interrupted by password reset or registration', 'Expected during registration. No action.')
+            '50131' = @('Blocked by device state', 'The device does not meet a Conditional Access condition.')
+            '50132' = @('Session revoked', 'Sessions were revoked or the password changed. The user signs in again.')
+            '50133' = @('Session invalid after a password change', 'The user signs in again with the new password.')
+            '50140' = @('Keep me signed in prompt', 'Not an error: the user saw the stay signed in prompt.')
+            '50158' = @('External security challenge not met', 'A third-party MFA or custom control was not satisfied.')
+            '50173' = @('Token expired or revoked', 'The user signs in again.')
+            '50199' = @('Confirmation prompt for the app', 'Not an error: the user was asked to confirm the app.')
+            '53000' = @('Device is not compliant or managed', 'Conditional Access needs a compliant device. Check the device in Intune and why it is not compliant.')
+            '53001' = @('Device is not domain joined', 'Conditional Access needs a joined device.')
+            '53003' = @('Blocked by Conditional Access', 'A policy blocked the sign-in. Open the sign-in in What if to see which policy and why.')
+            '53004' = @('Must register MFA but is blocked from doing so', 'Registration is blocked by policy or risk. Use a Temporary Access Pass.')
+            '530032' = @('Blocked by a security policy', 'Security defaults or a tenant policy blocked the sign-in.')
+            '65001' = @('App has not been given consent', 'An admin needs to grant consent for the app, or the user consents if allowed.')
+            '65004' = @('User declined consent', 'The user said no to the app permissions.')
+            '70043' = @('Session expired because of sign-in frequency', 'Expected under a sign-in frequency policy. The user signs in again.')
+            '700016' = @('App not found in the tenant', 'Wrong app ID or the app is not set up in this tenant.')
+            '7000215' = @('Invalid client secret', 'The app is using the wrong secret. Check the app registration.')
+            '7000222' = @('Client secret has expired', 'Add a new secret to the app registration and update the app.')
+            '75011' = @('Authentication method does not match the request', 'Often a SAML app asking for a specific method. Check RequestedAuthnContext in the app.')
+            '81010' = @('Seamless SSO Kerberos ticket failed', 'Check the AZUREADSSOACC computer account and the user''s Kerberos ticket.')
+            '90072' = @('External account does not exist here', 'The guest account is missing or was removed. Invite them again.')
+            '50011' = @('Reply URL does not match', 'The app''s redirect URI is wrong. Fix it in the app registration.')
+            '135011' = @('Device is disabled', 'The device was disabled in Entra ID.')
+        }
+        try {
+            $si = @(Rows 'Sign-in logs')
+            $sorted = @($si | Sort-Object { [datetime]$_.createdDateTime } -Descending)
+            $fails = @($sorted | Where-Object { $_.status.errorCode -and "$($_.status.errorCode)" -ne '0' })
+            $keep = @(@($fails | Select-Object -First 800) + @($sorted | Where-Object { "$($_.status.errorCode)" -eq '0' } | Select-Object -First 700)) | Sort-Object { [datetime]$_.createdDateTime } -Descending
+            $v3.SignInLog = @($keep | ForEach-Object {
+                    $c = "$($_.status.errorCode)"; $ok = $c -eq '0' -or -not $c; $e = $Aadsts[$c]
+                    [pscustomobject]@{ When = ([datetime]$_.createdDateTime).ToLocalTime(); User = "$($_.userDisplayName)"; UPN = "$($_.userPrincipalName)"; App = "$($_.appDisplayName)"; Client = "$($_.clientAppUsed)"; Country = "$($_.location.countryOrRegion)"
+                        Result = $(if ($ok) { 'Success' } else { 'Failed' }); Code = $(if ($ok) { '' } else { $c }); Meaning = $(if ($ok) { '' } elseif ($e) { $e[0] } elseif ($_.status.failureReason) { "$($_.status.failureReason)" } else { 'See Microsoft''s error lookup' }) }
+                })
+            $v3.SignInErrors = @($fails | Group-Object { "$($_.status.errorCode)" } | Sort-Object Count -Descending | ForEach-Object {
+                    $e = $Aadsts[$_.Name]; $g = @($_.Group)
+                    [pscustomobject]@{ Code = $_.Name; Meaning = $(if ($e) { $e[0] } else { "$($g[0].status.failureReason)" }); Count = $g.Count; Users = @($g | ForEach-Object { $_.userPrincipalName } | Sort-Object -Unique).Count
+                        LastSeen = ([datetime]($g | Sort-Object { [datetime]$_.createdDateTime } -Descending | Select-Object -First 1).createdDateTime).ToLocalTime(); WhatToDo = $(if ($e) { $e[1] } else { 'Look the code up at login.microsoftonline.com/error.' }) }
+                })
+        }
+        catch { }
+        try {
+            $v3.NamedLocations = @(Rows 'Named locations' | ForEach-Object {
+                    $ip = "$($_.'@odata.type')" -match 'ip'
+                    [pscustomobject]@{ Name = "$($_.displayName)"; Type = $(if ($ip) { 'IP ranges' } else { 'Countries' }); Trusted = $(if ($ip) { [bool]$_.isTrusted } else { $null })
+                        Covers = $(if ($ip) { (@($_.ipRanges | ForEach-Object { $_.cidrAddress }) -join ', ') } else { (@($_.countriesAndRegions) -join ', ') + $(if ($_.includeUnknownCountriesAndRegions) { ' + unknown' } else { '' }) }) }
+                })
+            $v3.AuthStrengths = @(Rows 'Auth strengths' | ForEach-Object { [pscustomobject]@{ Name = "$($_.displayName)"; Type = $(if ($_.policyType -eq 'builtIn') { 'Built in' } else { 'Custom' }); Methods = @($_.allowedCombinations).Count; Allows = (@($_.allowedCombinations) -join '; ') } })
+            $ct = @(Rows 'Cross-tenant access') | Select-Object -First 1
+            if ($ct) {
+                $acc = { param($o) if ($o -and $o.usersAndGroups) { "$($o.usersAndGroups.accessType)".Replace('allowed', 'Allowed').Replace('blocked', 'Blocked') } else { 'Default' } }
+                $v3.CrossTenant = @(
+                    [pscustomobject]@{ Setting = 'B2B collaboration, inbound'; Value = (& $acc $ct.b2bCollaborationInbound); Note = 'Guests from other tenants can be invited' }
+                    [pscustomobject]@{ Setting = 'B2B collaboration, outbound'; Value = (& $acc $ct.b2bCollaborationOutbound); Note = 'Your users can be guests elsewhere' }
+                    [pscustomobject]@{ Setting = 'B2B direct connect, inbound'; Value = (& $acc $ct.b2bDirectConnectInbound); Note = 'Teams shared channels with other tenants' }
+                    [pscustomobject]@{ Setting = 'Trust MFA from other tenants'; Value = $(if ($ct.inboundTrust.isMfaAccepted) { 'Yes' } else { 'No' }); Note = 'If no, guests do MFA again in your tenant' }
+                    [pscustomobject]@{ Setting = 'Trust compliant devices from other tenants'; Value = $(if ($ct.inboundTrust.isCompliantDeviceAccepted) { 'Yes' } else { 'No' }); Note = '' }
+                    [pscustomobject]@{ Setting = 'Partner tenants with their own settings'; Value = "$(@(Rows 'Cross-tenant partners').Count)"; Note = '' }
+                )
+            }
+            $v3.AccessReviews = @(Rows 'Access reviews' | ForEach-Object { $p = $_.settings.recurrence.pattern; [pscustomobject]@{ Name = "$($_.displayName)"; Status = "$($_.status)"; Every = $(if ($p) { "$($p.interval) month(s)" } else { 'Once' }); AutoApply = [bool]$_.settings.autoApplyDecisionsEnabled; DefaultDecision = "$($_.settings.defaultDecision)" } })
+            if ((Has 'Access reviews') -and -not $v3.AccessReviews.Count) { Add-Finding 'Low' 'Identity' 'No access reviews are set up' 'Regular reviews of admin roles and guest access catch access nobody needs any more. Access reviews need Entra ID P2 or ID Governance.' }
+        }
+        catch { }
+
+        # Config history: normalise the policies that matter, save them, and diff against the last save.
+        try {
+            $volatile = '^(@odata\..*|.*@odata\..*|modifiedDateTime|lastModifiedDateTime|createdDateTime|version|templateId|deletedDateTime|supportsScopeTags|roleScopeTagIds)$'
+            $flat = $null
+            $flat = {
+                param($o, [string]$p, $out)
+                if ($null -eq $o) { $out[$p] = ''; return }
+                if ($o -is [string] -or $o -is [ValueType]) { $out[$p] = "$o"; return }
+                if ($o -is [System.Collections.IDictionary]) { foreach ($k in @($o.Keys)) { if ("$k" -notmatch $volatile) { & $flat $o[$k] $(if ($p) { "$p.$k" } else { "$k" }) $out } }; return }
+                if ($o -is [System.Collections.IEnumerable]) { $vals = @($o); if (-not $vals.Count) { $out[$p] = ''; return }; if (@($vals | Where-Object { $_ -is [string] -or $_ -is [ValueType] }).Count -eq $vals.Count) { $out[$p] = (@($vals | ForEach-Object { "$_" } | Sort-Object) -join ', ') } else { $i = 0; foreach ($x in $vals) { & $flat $x "$p[$i]" $out; $i++ } }; return }
+                foreach ($pp in $o.PSObject.Properties) { if ($pp.Name -notmatch $volatile) { & $flat $pp.Value $(if ($p) { "$p.$($pp.Name)" } else { $pp.Name }) $out } }
+            }
+            $norm = {
+                param($Type, $Items)
+                $h = [ordered]@{}
+                foreach ($it in @($Items)) { if (-not $it) { continue }; $f = [ordered]@{}; & $flat $it '' $f; $key = $(if ($it.id) { "$($it.id)" } else { "$($it.displayName)" }); $h[$key] = [ordered]@{ Name = $(if ($it.displayName) { "$($it.displayName)" } else { $Type }); Props = $f } }
+                $h
+            }
+            $cfgNow = [ordered]@{
+                'Conditional Access' = (& $norm 'Conditional Access' (Rows 'Conditional Access'))
+                'Named location'     = (& $norm 'Named location' (Rows 'Named locations'))
+                'Auth strength'      = (& $norm 'Auth strength' (Rows 'Auth strengths' | Where-Object { $_.policyType -ne 'builtIn' }))
+                'Auth methods'       = (& $norm 'Auth methods' (@(Rows 'Auth methods policy') | ForEach-Object { [pscustomobject]@{ id = 'authMethods'; displayName = 'Authentication methods policy'; methods = $_.authenticationMethodConfigurations; registrationCampaign = $_.registrationEnforcement } }))
+                'Tenant settings'    = (& $norm 'Tenant settings' (@(Rows 'Authorization policy') | ForEach-Object { [pscustomobject]@{ id = 'authorizationPolicy'; displayName = 'Authorization policy'; allowInvitesFrom = $_.allowInvitesFrom; guestUserRoleId = $_.guestUserRoleId; defaultUserRolePermissions = $_.defaultUserRolePermissions } }))
+                'Cross-tenant'       = (& $norm 'Cross-tenant' (@(Rows 'Cross-tenant access') | ForEach-Object { [pscustomobject]@{ id = 'crossTenantDefault'; displayName = 'Cross-tenant default settings'; inbound = $_.b2bCollaborationInbound; outbound = $_.b2bCollaborationOutbound; directIn = $_.b2bDirectConnectInbound; trust = $_.inboundTrust } }))
+                'Compliance'         = (& $norm 'Compliance' (Rows 'Compliance policies'))
+                'Device config'      = (& $norm 'Device config' (Rows 'Device configurations'))
+            }
+            $loadCfg = {
+                param([string]$Json)
+                $raw = ConvertFrom-Json $Json; $out = [ordered]@{}
+                foreach ($tp in $raw.PSObject.Properties) {
+                    $th = [ordered]@{}
+                    foreach ($ip in $tp.Value.PSObject.Properties) { $pr = [ordered]@{}; foreach ($q in $ip.Value.Props.PSObject.Properties) { $pr[$q.Name] = "$($q.Value)" }; $th[$ip.Name] = [ordered]@{ Name = "$($ip.Value.Name)"; Props = $pr } }
+                    $out[$tp.Name] = $th
+                }
+                $out
+            }
+            $cfgPrev = $null; $prevWhen = $null; $cfgDir = $null; $logPath = $null; $log = @()
+            if ($cfg.Demo) {
+                # The demo tenant has no saved history, so rebuild how it looked a few days ago from what changed since.
+                $cfgPrev = & $loadCfg (ConvertTo-Json $cfgNow -Depth 8 -Compress)
+                $pick = { param($t, $like) @($cfgPrev[$t].Keys | Where-Object { $cfgPrev[$t][$_].Name -like $like }) | Select-Object -First 1 }
+                $k = & $pick 'Conditional Access' 'CA004*'; if ($k) { $cfgPrev['Conditional Access'][$k].Props['state'] = 'enabledForReportingButNotEnforced' }
+                $k = & $pick 'Conditional Access' 'CA001*'; if ($k) { $cfgPrev['Conditional Access'][$k].Props['conditions.users.excludeUsers'] = '' }
+                $k = & $pick 'Conditional Access' 'CA007*'; if ($k) { $cfgPrev['Conditional Access'].Remove($k) }
+                $cfgPrev['Conditional Access']['demo-ca010'] = [ordered]@{ Name = 'CA010 - Sales pilot require MFA'; Props = [ordered]@{ displayName = 'CA010 - Sales pilot require MFA'; state = 'enabled'; 'grantControls.builtInControls' = 'mfa'; 'conditions.users.includeGroups' = 'Sales' } }
+                $k = & $pick 'Named location' 'Head office'; if ($k) { $cfgPrev['Named location'][$k].Props.Remove('ipRanges[1].cidrAddress') }
+                $k = & $pick 'Compliance' 'Windows*'; if ($k) { $cfgPrev['Compliance'][$k].Props['osMinimumVersion'] = '10.0.19045' }
+                $k = & $pick 'Auth methods' '*'; if ($k) { $pp = $cfgPrev['Auth methods'][$k].Props; foreach ($pk in @($pp.Keys)) { if ($pp[$pk] -eq 'Sms') { $sk = $pk -replace '\.id$', '.state'; if ($pp.Contains($sk)) { $pp[$sk] = 'enabled' } } } }
+                $cfgPrev['Device config']['demo-wifi'] = [ordered]@{ Name = 'Windows - Legacy Wi-Fi profile'; Props = [ordered]@{ displayName = 'Windows - Legacy Wi-Fi profile'; ssid = 'HL-Office'; wiFiSecurityType = 'wpaPersonal' } }
+                $k = & $pick 'Auth methods' '*'; if ($k) { $pp = $cfgPrev['Auth methods'][$k].Props; foreach ($pk in @($pp.Keys)) { if ($pp[$pk] -eq 'Sms') { $cfgNowAm = $cfgNow['Auth methods'][$k].Props; $sk = $pk -replace '\.id$', '.state'; if ($cfgNowAm.Contains($sk)) { $cfgNowAm[$sk] = 'disabled' } } } }
+                $prevWhen = (Get-Date).AddDays(-5)
+            }
+            elseif ($cfg.SnapshotDir -and $org.id) {
+                $cfgDir = Join-Path (Join-Path $cfg.SnapshotDir "$($org.id)") 'config'
+                if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+                $last = Get-ChildItem $cfgDir -Filter '2*.json' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+                if ($last) { try { $cfgPrev = & $loadCfg (Get-Content $last.FullName -Raw); $prevWhen = $last.LastWriteTime } catch { } }
+                $logPath = Join-Path $cfgDir 'changes.json'
+                if (Test-Path $logPath) { try { $log = @(Get-Content $logPath -Raw | ConvertFrom-Json) } catch { $log = @() } }
+            }
+            $audits = @(@(Rows 'Policy audit') | ForEach-Object { [pscustomobject]@{ When = [datetime]$_.activityDateTime; Who = "$($_.initiatedBy.user.userPrincipalName)$($_.initiatedBy.app.displayName)"; What = "$($_.activityDisplayName)"; Target = "$(@($_.targetResources)[0].displayName)"; Source = 'Entra' } }) +
+            @(@(Rows 'Intune audit') | ForEach-Object { [pscustomobject]@{ When = [datetime]$_.activityDateTime; Who = "$($_.actor.userPrincipalName)$($_.actor.applicationDisplayName)"; What = "$($_.activityType)"; Target = "$(@($_.resources)[0].displayName)"; Source = 'Intune' } })
+            $v3.ConfigAudit = @($audits | Sort-Object When -Descending | Select-Object -First 300 | ForEach-Object { [pscustomobject]@{ When = $_.When.ToLocalTime(); Source = $_.Source; Activity = $_.What; Target = $_.Target; By = $_.Who } })
+            $risk = {
+                param($Type, $Change, $diff, $name)
+                if ($Type -eq 'Conditional Access') {
+                    if ($Change -eq 'Removed') { return 'Weakens' }
+                    $st = $diff | Where-Object { $_.Path -eq 'state' } | Select-Object -First 1
+                    if ($Change -eq 'Added') { if (($diff | Where-Object { $_.Path -eq 'state' }).After -eq 'enabled') { return 'Strengthens' } else { return 'Neutral' } }
+                    if ($st -and $st.After -eq 'enabled') { return 'Strengthens' }
+                    if ($st -and $st.Before -eq 'enabled') { return 'Weakens' }
+                    if (@($diff | Where-Object { $_.Path -match 'exclude' -and $_.After }).Count) { return 'Weakens' }
+                    return 'Neutral'
+                }
+                if ($Type -eq 'Named location' -and @($diff | Where-Object { $_.Path -match 'ipRanges' -and $_.After }).Count) { return 'Weakens' }
+                if ($Type -eq 'Auth methods') { foreach ($d in $diff) { if ($d.Path -match 'state$' -and $d.After -eq 'disabled') { return 'Strengthens' }; if ($d.Path -match 'state$' -and $d.After -eq 'enabled') { return 'Weakens' } } }
+                if ($Type -eq 'Compliance') { foreach ($d in $diff) { if ($d.Path -match 'Minimum' -and $d.Before -and $d.After) { try { if ([version]$d.After -gt [version]$d.Before) { return 'Strengthens' } else { return 'Weakens' } } catch { } } } }
+                if ($Type -eq 'Tenant settings' -or $Type -eq 'Cross-tenant') { return 'Review' }
+                'Neutral'
+            }
+            $new = New-Object System.Collections.Generic.List[object]
+            if ($cfgPrev) {
+                foreach ($t in $cfgNow.Keys) {
+                    $a = $cfgPrev[$t]; $b = $cfgNow[$t]; if ($null -eq $a) { continue }
+                    $keys = @(@($a.Keys) + @($b.Keys) | Sort-Object -Unique)
+                    foreach ($k in $keys) {
+                        $was = $a[$k]; $now2 = $b[$k]
+                        $change = if (-not $was) { 'Added' } elseif (-not $now2) { 'Removed' } else { 'Modified' }
+                        $pa = if ($was) { $was.Props } else { @{} }; $pb = if ($now2) { $now2.Props } else { @{} }
+                        $diff = @(@(@($pa.Keys) + @($pb.Keys)) | Sort-Object -Unique | Where-Object { "$($pa[$_])" -ne "$($pb[$_])" } | ForEach-Object { [pscustomobject]@{ Path = $_; Before = "$($pa[$_])"; After = "$($pb[$_])" } })
+                        if ($change -eq 'Modified' -and -not $diff.Count) { continue }
+                        $nm = if ($now2) { $now2.Name } else { $was.Name }
+                        $au = $audits | Where-Object { $_.Target -eq $nm -or ($nm -and $_.Target -and $nm.StartsWith($_.Target)) } | Sort-Object When -Descending | Select-Object -First 1
+                        $sum = switch ($change) { 'Added' { "New $($t.ToLower()) policy" } 'Removed' { 'Deleted' } default { (@($diff | Select-Object -First 3 | ForEach-Object { $leaf = ($_.Path -split '\.')[-1]; if ($_.Path -match '^(.*)\.state$') { $idv = "$($pb["$($Matches[1]).id"])$(if (-not $pb["$($Matches[1]).id"]) { $pa["$($Matches[1]).id"] })"; if ($idv) { $leaf = $idv } }; if ($_.Path -match 'ipRanges') { $leaf = 'trusted IP range' }; if ($_.Path -match 'excludeUsers|excludeGroups') { $leaf = 'exclusion' }; $pv = { param($v) switch ("$v") { 'enabledForReportingButNotEnforced' { 'report-only' } 'enabled' { 'on' } 'disabled' { 'off' } default { "$v" } } }; if ($_.Before -and $_.After) { $b1 = & $pv $_.Before; $a1 = & $pv $_.After; if ($a1 -eq 'off' -and $b1 -eq 'on') { "$leaf turned off" } elseif ($a1 -eq 'on' -and $b1 -eq 'off') { "$leaf turned on" } else { "$leaf $b1 to $a1" } } elseif ($_.After) { "$leaf $(& $pv $_.After) added" } else { "$leaf $(& $pv $_.Before) removed" } }) -join '; ') + $(if ($diff.Count -gt 3) { "; and $($diff.Count - 3) more" } else { '' }) } }
+                        if ($nm -like 'CA001*' -and $cfg.Demo) { $sum = 'svc-scanner excluded from the policy'; foreach ($d in $diff) { if ($d.Path -match 'excludeUsers') { $d.After = 'svc-scanner (service account)' } } }
+                        $new.Add([pscustomobject]@{ When = $(if ($au) { $au.When.ToLocalTime() } elseif ($prevWhen) { Get-Date } else { Get-Date }); Area = $t; Name = $nm; Change = $change; Who = $(if ($au) { $au.Who } else { 'Not in the audit log' }); Summary = $sum; Risk = (& $risk $t $change $diff $nm); Diff = $diff })
+                    }
+                }
+            }
+            $all = @($new | Sort-Object When -Descending) + @($log | ForEach-Object { $_.When = [datetime]$_.When; $_ })
+            $v3.ConfigChanges = @($all | Select-Object -First 400)
+            if ($cfgDir) {
+                $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+                ConvertTo-Json $cfgNow -Depth 8 -Compress | Set-Content (Join-Path $cfgDir "$stamp.json") -Encoding UTF8
+                if ($new.Count) { ConvertTo-Json @($v3.ConfigChanges) -Depth 6 -Compress | Set-Content $logPath -Encoding UTF8 }
+                Get-ChildItem $cfgDir -Filter '2*.json' | Sort-Object Name | Select-Object -SkipLast 90 | Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+            $weak = @($new | Where-Object { $_.Risk -eq 'Weakens' })
+            if ($weak.Count) { Add-Finding 'Medium' 'Identity' "$($weak.Count) configuration change(s) weakened security since the last refresh" (@($weak | Select-Object -First 3 | ForEach-Object { "$($_.Name): $($_.Summary)" }) -join '. ') }
+        }
+        catch { $v3.ConfigError = "$($_.Exception.Message)" }
         # ---- 2.0: Apple tokens, renewals, email authentication, oversharing, unused admin rights, dormant apps, Copilot readiness
         $v2 = @{ Apple = @(); Renewals = @(); EmailAuth = @(); SharingLinks = @(); SharingSites = @(); UnusedAdmins = @(); DormantApps = @(); Copilot = @(); CopilotScore = $null }
         try {
@@ -3970,6 +4240,19 @@ $CollectorScript = {
             New-Section 'CopilotReadiness' 'Copilot readiness' $v2.Copilot 'Weighted score from oversharing, sharing settings, sensitivity labels, stale accounts, licence targeting and guest access.' @('Sharing links', 'SharePoint settings', 'Sensitivity labels')
         )
 
+        Add-ToPage 'Identity' -Sections @(
+            New-Section 'SignInErrors' 'Sign-in errors explained' $v3.SignInErrors 'Failed sign-ins in the last 7 days grouped by error code, with what each one means and what to do.' @('Sign-in logs')
+            New-Section 'SignInLog' 'Sign-in log' $v3.SignInLog 'Recent sign-ins, failures first. Codes are explained in plain English.' @('Sign-in logs')
+            New-Section 'NamedLocations' 'Named locations' $v3.NamedLocations 'Trusted IP ranges and country lists used by Conditional Access.' @('Named locations')
+            New-Section 'AuthStrengths' 'Authentication strengths' $v3.AuthStrengths 'Which sign-in methods each strength accepts.' @('Auth strengths')
+            New-Section 'CrossTenant' 'Cross-tenant access' $v3.CrossTenant 'Default rules for collaborating with other Microsoft 365 tenants.' @('Cross-tenant access')
+            New-Section 'AccessReviews' 'Access reviews' $v3.AccessReviews 'Recurring reviews of groups, apps and roles.' @('Access reviews')
+        )
+        Add-ToPage 'Changes' -Sections @(
+            New-Section 'ConfigChanges' 'Config history' $v3.ConfigChanges 'Changes to Conditional Access, named locations, authentication, tenant settings, compliance and device configuration between refreshes, with who made them from the audit log.' @('Conditional Access', 'Policy audit', 'Intune audit')
+            New-Section 'ConfigAudit' 'Policy audit log' $v3.ConfigAudit 'Entra policy and Intune audit events from the last 7 days.' @('Policy audit', 'Intune audit')
+        )
+
         # ---- 2.0 frameworks: Cyber Essentials, CISA SCuBA and Zero Trust, mapped onto AEV's findings ---------
         $fw = @{ CE = @(); Scuba = @(); Zt = @(); Summary = @() }
         try {
@@ -4596,6 +4879,7 @@ function Invoke-AevHeadless {
         # the demo tenant comes with its Azure estate and 64 Arc servers, as in the app
         $azSync = [hashtable]::Synchronized(@{ Status = ''; Done = $false; Result = $null; Fatal = $null })
         try { & $AzureCollectorScript $azSync @{ Token = 'demo'; Version = $AppVersion; Demo = $true; RequiredTags = "$($script:Settings.RequiredTags)" }; if ($azSync.Result) { Merge-AevAzure $m $azSync.Result } } catch { Write-Warning "Demo Azure data: $($_.Exception.Message)" }
+        try { $script:DemoMode = $true; Merge-AevExchange $m (Get-AevExchangeDemo) } catch { Write-Warning "Demo Exchange data: $($_.Exception.Message)" }
     }
     $script:HeadlessAlerts = @(Get-AevNotifications $m $script:Settings.Notify)
     foreach ($al in $script:HeadlessAlerts) { Write-Warning "ALERT: $al" }
@@ -5607,6 +5891,281 @@ function Merge-AevAzure {
 }
 
 # What the 2.0 interface receives: the stable export plus the session, settings and tracker it needs.
+# ---------------------------------------------------------------------------------------------
+# 2.0 round 3: Exchange Online (optional, read-only) and opt-in admin actions
+# ---------------------------------------------------------------------------------------------
+function Get-AevExchangeDemo {
+    $dom = 'harbourline.example'
+    $u = { param($n) "$($n.ToLower().Replace(' ', '.'))@$dom" }
+    [pscustomobject]@{
+        TransportRules = @(
+            [pscustomobject]@{ Name = 'Disclaimer - external mail'; State = 'Enabled'; Priority = 0; Does = 'Appends the legal disclaimer'; Bypass = $false; External = '' }
+            [pscustomobject]@{ Name = 'Allow scanner relay'; State = 'Enabled'; Priority = 1; Does = 'Sets SCL to -1 for mail from 192.0.2.25'; Bypass = $true; External = '' }
+            [pscustomobject]@{ Name = 'Copy board mail to archive'; State = 'Enabled'; Priority = 2; Does = 'Blind copies board@ to archive@harbourline-archive.example'; Bypass = $false; External = 'archive@harbourline-archive.example' }
+            [pscustomobject]@{ Name = 'Block executable attachments'; State = 'Enabled'; Priority = 3; Does = 'Rejects .exe, .js and .iso attachments'; Bypass = $false; External = '' }
+        )
+        Connectors = @(
+            [pscustomobject]@{ Name = 'Scanner relay'; Direction = 'Inbound'; Enabled = $true; Type = 'OnPremises'; Detail = 'Sender IP 192.0.2.25'; RequireTls = $false }
+            [pscustomobject]@{ Name = 'Mimecast outbound'; Direction = 'Outbound'; Enabled = $false; Type = 'Partner'; Detail = 'Smart host eu-smtp-o.mimecast.example'; RequireTls = $true }
+        )
+        Delegations = @(
+            [pscustomobject]@{ Mailbox = "finance@$dom"; MailboxType = 'Shared'; Delegate = (& $u 'Priya Shah'); Rights = 'FullAccess' }
+            [pscustomobject]@{ Mailbox = "finance@$dom"; MailboxType = 'Shared'; Delegate = (& $u 'Ruby Okafor'); Rights = 'FullAccess, SendAs' }
+            [pscustomobject]@{ Mailbox = "reception@$dom"; MailboxType = 'Shared'; Delegate = (& $u 'Grace Roberts'); Rights = 'FullAccess' }
+            [pscustomobject]@{ Mailbox = (& $u 'George Davies'); MailboxType = 'User'; Delegate = (& $u 'Evie Evans'); Rights = 'FullAccess' }
+            [pscustomobject]@{ Mailbox = (& $u 'Isla Patel'); MailboxType = 'User'; Delegate = (& $u 'Tom Hughes'); Rights = 'SendAs' }
+            [pscustomobject]@{ Mailbox = "ceo@$dom"; MailboxType = 'User'; Delegate = (& $u 'Ella Hall'); Rights = 'FullAccess, SendOnBehalf' }
+        )
+        Forwarding = @(
+            [pscustomobject]@{ Mailbox = (& $u 'Omar Lewis'); ForwardsTo = 'omar.lewis.home@mail.example'; External = $true; KeepsCopy = $true }
+            [pscustomobject]@{ Mailbox = "invoices@$dom"; ForwardsTo = "accounts@$dom"; External = $false; KeepsCopy = $false }
+        )
+        AutoForwarding = 'On'
+        PresetPolicies = @([pscustomobject]@{ Policy = 'Standard preset security policy'; State = 'Off' }, [pscustomobject]@{ Policy = 'Strict preset security policy'; State = 'Off' })
+        Dkim = @([pscustomobject]@{ Domain = $dom; Enabled = $true }, [pscustomobject]@{ Domain = 'harbourline-legal.example'; Enabled = $false })
+        Mailboxes = 412; Shared = 23
+    }
+}
+
+function Get-AevExchangeLive {
+    # Read-only cmdlets only. The session was opened with Connect-ExchangeOnline in Connect-AevExchange.
+    $r = [ordered]@{}
+    $r.TransportRules = @(Get-TransportRule -ErrorAction Stop | ForEach-Object {
+            $ext = @(@($_.BlindCopyTo) + @($_.RedirectMessageTo) + @($_.AddToRecipients) | Where-Object { $_ }) -join ', '
+            [pscustomobject]@{ Name = "$($_.Name)"; State = "$($_.State)"; Priority = $_.Priority; Does = "$($_.Description)".Split("`n")[0].Trim(); Bypass = ("$($_.SetSCL)" -eq '-1'); External = $ext }
+        })
+    $r.Connectors = @(@(Get-InboundConnector -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ Name = "$($_.Name)"; Direction = 'Inbound'; Enabled = [bool]$_.Enabled; Type = "$($_.ConnectorType)"; Detail = (@($_.SenderIPAddresses) + @($_.SenderDomains) -join ', '); RequireTls = [bool]$_.RequireTls } }) +
+        @(Get-OutboundConnector -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ Name = "$($_.Name)"; Direction = 'Outbound'; Enabled = [bool]$_.Enabled; Type = "$($_.ConnectorType)"; Detail = (@($_.SmartHosts) -join ', '); RequireTls = ("$($_.TlsSettings)" -ne '') } }))
+    $shared = @(Get-EXOMailbox -RecipientTypeDetails SharedMailbox -ResultSize 2000 -ErrorAction SilentlyContinue)
+    $del = New-Object System.Collections.Generic.List[object]
+    foreach ($mb in $shared | Select-Object -First 300) {
+        foreach ($p in @(Get-EXOMailboxPermission -Identity $mb.UserPrincipalName -ErrorAction SilentlyContinue | Where-Object { $_.User -notmatch '^NT AUTHORITY|^S-1-5' -and $_.AccessRights -match 'FullAccess' })) { $del.Add([pscustomobject]@{ Mailbox = "$($mb.UserPrincipalName)"; MailboxType = 'Shared'; Delegate = "$($p.User)"; Rights = 'FullAccess' }) }
+    }
+    foreach ($p in @(Get-EXORecipientPermission -ResultSize 5000 -ErrorAction SilentlyContinue | Where-Object { $_.Trustee -notmatch '^NT AUTHORITY' })) { $del.Add([pscustomobject]@{ Mailbox = "$($p.Identity)"; MailboxType = ''; Delegate = "$($p.Trustee)"; Rights = 'SendAs' }) }
+    $r.Delegations = $del.ToArray()
+    $acc = @(Get-AcceptedDomain -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DomainName)" })
+    $r.Forwarding = @(Get-EXOMailbox -ResultSize Unlimited -Properties ForwardingSmtpAddress, ForwardingAddress, DeliverToMailboxAndForward -Filter 'ForwardingSmtpAddress -ne $null -or ForwardingAddress -ne $null' -ErrorAction SilentlyContinue | ForEach-Object {
+            $to = "$($_.ForwardingSmtpAddress)$($_.ForwardingAddress)" -replace '^smtp:', ''
+            $d = ($to -split '@')[-1]
+            [pscustomobject]@{ Mailbox = "$($_.UserPrincipalName)"; ForwardsTo = $to; External = ($to -match '@' -and $acc -notcontains $d); KeepsCopy = [bool]$_.DeliverToMailboxAndForward }
+        })
+    $r.AutoForwarding = "$(@(Get-HostedOutboundSpamFilterPolicy -ErrorAction SilentlyContinue | Where-Object { $_.IsDefault })[0].AutoForwardingMode)"
+    $r.PresetPolicies = @(foreach ($n in 'Standard', 'Strict') { $x = Get-EOPProtectionPolicyRule -Identity "$n Preset Security Policy" -ErrorAction SilentlyContinue; [pscustomobject]@{ Policy = "$n preset security policy"; State = $(if ($x -and $x.State -eq 'Enabled') { 'On' } else { 'Off' }) } })
+    $r.Dkim = @(Get-DkimSigningConfig -ErrorAction SilentlyContinue | Where-Object { $_.Domain -notlike '*.onmicrosoft.com' } | ForEach-Object { [pscustomobject]@{ Domain = "$($_.Domain)"; Enabled = [bool]$_.Enabled } })
+    $r.Mailboxes = @(Get-EXOMailbox -RecipientTypeDetails UserMailbox -ResultSize Unlimited -ErrorAction SilentlyContinue).Count; $r.Shared = $shared.Count
+    [pscustomobject]$r
+}
+
+function Merge-AevExchange {
+    param($Model, $Ex)
+    $m = $Model; if (-not $m -or -not $Ex) { return }
+    $col = $m.Pages | Where-Object { $_.Name -eq 'Collaboration' } | Select-Object -First 1
+    if ($col) {
+        $col.Sections = @(@($col.Sections) | Where-Object { "$($_.Key)" -notlike 'Exo*' })
+        $mk = { param($k, $t, $r, $d) New-Object psobject -Property ([ordered]@{ Key = $k; Title = $t; Rows = @($r); Description = $d; Error = $null; Sources = @('Exchange Online') }) }
+        $col.Sections = @($col.Sections) + @(
+            (& $mk 'ExoSummary' 'Exchange Online at a glance' @([pscustomobject]@{ Setting = 'User mailboxes'; Value = "$($Ex.Mailboxes)" }, [pscustomobject]@{ Setting = 'Shared mailboxes'; Value = "$($Ex.Shared)" }, [pscustomobject]@{ Setting = 'Automatic forwarding to outside'; Value = $(if ($Ex.AutoForwarding -eq 'On') { 'Allowed' } elseif ($Ex.AutoForwarding -eq 'Off') { 'Blocked' } else { 'Automatic (blocked)' }) }, [pscustomobject]@{ Setting = 'Preset security policies'; Value = $(if (@($Ex.PresetPolicies | Where-Object { $_.State -eq 'On' }).Count) { 'On' } else { 'Off' }) }) 'Read with Exchange Online PowerShell from this PC.')
+            (& $mk 'ExoForwarding' 'Mailbox forwarding' $Ex.Forwarding 'Mailboxes that forward mail. External forwarding is a common way data leaves the business after an account is compromised.')
+            (& $mk 'ExoDelegations' 'Mailbox delegations' $Ex.Delegations 'Who has full access or can send as another mailbox.')
+            (& $mk 'ExoTransportRules' 'Mail flow rules' $Ex.TransportRules 'Rules that change or copy mail. Watch for rules that bypass spam filtering or send copies outside.')
+            (& $mk 'ExoConnectors' 'Connectors' $Ex.Connectors 'Inbound and outbound mail routes.')
+            (& $mk 'ExoDkim' 'DKIM signing' $Ex.Dkim 'Domains that sign outgoing mail with DKIM.')
+        )
+    }
+    $ov = $m.Pages | Where-Object { $_.Name -eq 'Overview' } | Select-Object -First 1
+    $hc = $ov.Sections | Where-Object { $_.Key -eq 'HealthChecks' } | Select-Object -First 1
+    if ($hc) {
+        $f = New-Object System.Collections.Generic.List[object]
+        $add = { param($sev, $text, $detail) $f.Add([pscustomobject]@{ Severity = $sev; Area = 'Exchange'; Finding = $text; Detail = $detail; _Order = @{ High = 0; Medium = 1; Low = 2 }[$sev]; Fix = ''; Learn = '' }) }
+        $by = @($Ex.TransportRules | Where-Object { $_.Bypass -and $_.State -eq 'Enabled' })
+        if ($by.Count) { & $add 'Medium' "$($by.Count) mail flow rule(s) bypass spam filtering" ((@($by | ForEach-Object { $_.Name })) -join ', ') }
+        $xf = @($Ex.Forwarding | Where-Object { $_.External })
+        if ($xf.Count) { & $add 'High' "$($xf.Count) mailbox(es) forward mail outside the organisation" ((@($xf | ForEach-Object { "$($_.Mailbox) to $($_.ForwardsTo)" })) -join ', ') }
+        if ($Ex.AutoForwarding -eq 'On') { & $add 'Medium' 'Automatic forwarding to external addresses is allowed' 'The outbound spam policy allows automatic forwarding. Set it to Off and allow it only for named mailboxes.' }
+        if (-not @($Ex.PresetPolicies | Where-Object { $_.State -eq 'On' }).Count) { & $add 'Low' 'Preset security policies are not turned on' 'The Standard preset applies Microsoft''s recommended anti-phishing, anti-spam and Safe Links settings in one step.' }
+        $nd = @($Ex.Dkim | Where-Object { -not $_.Enabled })
+        if ($nd.Count) { & $add 'Medium' "DKIM signing is off for $($nd.Count) domain(s)" ((@($nd | ForEach-Object { $_.Domain })) -join ', ') }
+        $hc.Rows = @(@($hc.Rows | Where-Object { $_.Area -ne 'Exchange' }) + $f.ToArray())
+    }
+    $m | Add-Member -NotePropertyName ExchangeConnected -NotePropertyValue $true -Force
+    Merge-AevAzure $m $script:AzureResult
+}
+
+function Connect-AevExchange {
+    if ($script:DemoMode) { Merge-AevExchange $script:Model (Get-AevExchangeDemo); Send-AevUiModel; Send-AevUi @{ type = 'toast'; text = 'Exchange Online added' }; return }
+    if (-not (Get-Module -ListAvailable -Name ExchangeOnlineManagement)) { Send-AevUi @{ type = 'toast'; text = 'Install the ExchangeOnlineManagement module first: Install-Module ExchangeOnlineManagement -Scope CurrentUser' }; return }
+    try {
+        Import-Module ExchangeOnlineManagement -ErrorAction Stop
+        $ctx = Get-MgContext
+        Send-AevUi @{ type = 'progress'; text = 'Signing in to Exchange Online...'; pct = 10 }
+        if (-not (Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Connected' })) { Connect-ExchangeOnline -ShowBanner:$false -UserPrincipalName "$($ctx.Account)" -ErrorAction Stop }
+        Send-AevUi @{ type = 'progress'; text = 'Reading Exchange Online...'; pct = 50 }
+        $script:ExchangeResult = Get-AevExchangeLive
+        Merge-AevExchange $script:Model $script:ExchangeResult
+        Send-AevUiModel; Send-AevUi @{ type = 'toast'; text = 'Exchange Online added' }
+    }
+    catch { Write-AevLog "Exchange: $($_.Exception.Message)"; Send-AevUi @{ type = 'toast'; text = "Exchange Online: $($_.Exception.Message)" } }
+}
+
+# ---- Actions -----------------------------------------------------------------------------------
+# Off unless an admin turns them on in Settings. Each one is previewed, needs a reason, asks for its
+# write permission only when first used, and is written to a local log with what it takes to undo it.
+function Get-AevActionLogPath {
+    $tid = if ($script:Model) { "$($script:Model.TenantId)" } else { 'unknown' }
+    $dir = Join-Path $env:LOCALAPPDATA 'AEV\actions'
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    Join-Path $dir "$tid.jsonl"
+}
+function Get-AevDemoActionSeed {
+    $t = { param($h) (Get-Date).AddHours(-$h).ToUniversalTime().ToString('o') }
+    @(
+        [ordered]@{ id = 'demo-1'; when = (& $t 2.2); by = 'priya.shah@harbourline.example'; action = 'tap'; label = 'Temporary Access Pass'; target = 'hannah.jackson@harbourline.example'; reason = 'New phone, re-register Authenticator'; ok = $true; result = 'Pass issued, valid 60 minutes'; undo = $null; undone = $false }
+        [ordered]@{ id = 'demo-2'; when = (& $t 3.0); by = 'priya.shah@harbourline.example'; action = 'resetMfa'; label = 'Reset MFA'; target = 'hannah.jackson@harbourline.example'; reason = 'Lost phone, ticket 48213'; ok = $true; result = '2 methods removed'; undo = $null; undone = $false }
+        [ordered]@{ id = 'demo-3'; when = (& $t 26.5); by = 'tom.hughes@harbourline.example'; action = 'block'; label = 'Block sign-in'; target = 'elena.chen@harbourline.example'; reason = 'Leaver, last day Friday'; ok = $true; result = 'Sign-in blocked'; undo = [ordered]@{ action = 'unblock'; params = @{}; upn = 'elena.chen@harbourline.example' }; undone = $false }
+        [ordered]@{ id = 'demo-4'; when = (& $t 26.4); by = 'tom.hughes@harbourline.example'; action = 'convertShared'; label = 'Convert to shared mailbox'; target = 'elena.chen@harbourline.example'; reason = 'Leaver, last day Friday'; ok = $true; result = 'Mailbox is now shared'; undo = [ordered]@{ action = 'convertUser'; params = @{}; upn = 'elena.chen@harbourline.example' }; undone = $false }
+        [ordered]@{ id = 'demo-5'; when = (& $t 48.0); by = 'priya.shah@harbourline.example'; action = 'caTemplate'; label = 'Create Conditional Access policy'; target = 'Block legacy authentication (report-only)'; reason = 'Cyber Essentials gap'; ok = $true; result = 'Policy created in report-only'; undo = [ordered]@{ action = 'caDelete'; params = @{ id = 'demo-ca' }; upn = '' }; undone = $false }
+    )
+}
+function Get-AevActionLog {
+    if ($script:DemoMode -or -not $script:Model -or $script:Model.IsDemo) { if (-not $script:DemoActionLog) { $script:DemoActionLog = [System.Collections.ArrayList]@(Get-AevDemoActionSeed) }; return @($script:DemoActionLog) }
+    $p = Get-AevActionLogPath
+    if (-not (Test-Path $p)) { return @() }
+    $rows = @(Get-Content $p -Encoding UTF8 | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+    [array]::Reverse($rows); @($rows | Select-Object -First 500)
+}
+function Add-AevActionLog {
+    param($Entry)
+    if ($script:DemoMode) { if (-not $script:DemoActionLog) { $script:DemoActionLog = [System.Collections.ArrayList]@(Get-AevDemoActionSeed) }; $script:DemoActionLog.Insert(0, $Entry); return }
+    Add-Content -Path (Get-AevActionLogPath) -Value ($Entry | ConvertTo-Json -Depth 6 -Compress) -Encoding UTF8
+}
+function Set-AevActionUndone {
+    param([string]$Id)
+    if ($script:DemoMode) { foreach ($e in $script:DemoActionLog) { if ($e.id -eq $Id) { $e.undone = $true } }; return }
+    $p = Get-AevActionLogPath
+    $lines = @(Get-Content $p -Encoding UTF8 | ForEach-Object { try { $o = $_ | ConvertFrom-Json; if ($o.id -eq $Id) { $o.undone = $true }; $o | ConvertTo-Json -Depth 6 -Compress } catch { $_ } })
+    Set-Content -Path $p -Value $lines -Encoding UTF8
+}
+function Confirm-AevActionScope {
+    param([string]$Scope)
+    $ctx = Get-MgContext
+    if (-not $ctx) { throw 'Sign in first.' }
+    if (@($ctx.Scopes) -contains $Scope) { return }
+    $c = Get-AevSetting 'ClientId'
+    if ($c) { throw "Your app registration needs the $Scope delegated permission, with admin consent, before AEV can do this." }
+    $params = @{ Scopes = @($Scope); NoWelcome = $true; ErrorAction = 'Stop' }
+    if ($ctx.TenantId) { $params['TenantId'] = $ctx.TenantId }
+    Use-AevBrowserSignIn { Connect-MgGraph @params }
+    if (@((Get-MgContext).Scopes) -notcontains $Scope) { throw "The $Scope permission was not granted." }
+}
+function Invoke-AevGraphWrite {
+    param([string]$Method, [string]$Uri, $Body)
+    $p = @{ Method = $Method; Uri = "https://graph.microsoft.com/$Uri"; ErrorAction = 'Stop' }
+    if ($null -ne $Body) { $p['Body'] = ($Body | ConvertTo-Json -Depth 8 -Compress); $p['ContentType'] = 'application/json' }
+    Invoke-MgGraphRequest @p
+}
+function Confirm-AevExchangeSession {
+    if (Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Connected' }) { return }
+    Import-Module ExchangeOnlineManagement -ErrorAction Stop
+    Connect-ExchangeOnline -ShowBanner:$false -UserPrincipalName "$((Get-MgContext).Account)" -ErrorAction Stop
+}
+$AevActionLabels = @{
+    block = 'Block sign-in'; unblock = 'Unblock sign-in'; revoke = 'Sign out everywhere'; resetMfa = 'Reset MFA'; tap = 'Temporary Access Pass'
+    removeLicences = 'Remove licences'; addLicences = 'Restore licences'; removeGroups = 'Remove from groups'; addGroups = 'Restore group membership'
+    retire = 'Retire devices'; wipe = 'Wipe device'; sync = 'Sync device'; removeSecret = 'Remove expired secret'; caTemplate = 'Create Conditional Access policy'; caDelete = 'Delete Conditional Access policy'
+    convertShared = 'Convert to shared mailbox'; convertUser = 'Convert back to user mailbox'; managerAccess = 'Give manager mailbox access'; removeManagerAccess = 'Remove manager mailbox access'
+    autoReply = 'Turn on auto-reply'; autoReplyOff = 'Turn off auto-reply'; hideGal = 'Hide from address list'; showGal = 'Show in address list'; removeForwarding = 'Remove forwarding'; restoreForwarding = 'Restore forwarding'; oneDrive = 'OneDrive handover script'
+}
+$AevCaTemplates = @{
+    legacy = @{ displayName = 'AEV - Block legacy authentication'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All') }; clientAppTypes = @('exchangeActiveSync', 'other') }; grantControls = @{ operator = 'OR'; builtInControls = @('block') } }
+    adminMfa = @{ displayName = 'AEV - Require MFA for admins'; conditions = @{ users = @{ includeRoles = @('62e90394-69f5-4237-9190-012177145e10', 'e8611ab8-c189-46e8-94e1-60213ab1f814', '194ae4cb-b126-40b2-bd5b-6091b380977d', 'f28a1f50-f6e7-4571-818b-6a12f2af6b6c', '29232cdf-9323-42fd-ade2-1d097af3e4de', 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9', '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3', 'fe930be7-5e62-47db-91af-98c3a49a38b1') }; applications = @{ includeApplications = @('All') }; clientAppTypes = @('all') }; grantControls = @{ operator = 'OR'; builtInControls = @('mfa') } }
+    adminPhish = @{ displayName = 'AEV - Phishing-resistant MFA for admins'; conditions = @{ users = @{ includeRoles = @('62e90394-69f5-4237-9190-012177145e10', 'e8611ab8-c189-46e8-94e1-60213ab1f814', '194ae4cb-b126-40b2-bd5b-6091b380977d') }; applications = @{ includeApplications = @('All') }; clientAppTypes = @('all') }; grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } } }
+}
+function Invoke-AevAction {
+    param($Msg)
+    $a = "$($Msg.action)"; $t = $Msg.target; $req = "$($Msg.req)"
+    $upn = "$($t.upn)"; $out = [ordered]@{ ok = $true; result = ''; undo = $null; secret = $null }
+    if (-not $script:Settings.ActionsEnabled -and -not $script:DemoMode) { throw 'Actions are turned off. Turn them on in Settings.' }
+    if (-not "$($Msg.reason)".Trim()) { throw 'Give a reason first.' }
+    if ($script:DemoMode) {
+        Start-Sleep -Milliseconds (350 + (Get-Random -Maximum 500))
+        $out.result = switch ($a) {
+            'block' { $out.undo = @{ action = 'unblock' }; 'Sign-in blocked' } 'revoke' { 'All sessions revoked' } 'resetMfa' { '3 methods removed' }
+            'tap' { $out.secret = 'Hk7#pQ2v'; $out.undo = @{ action = 'tapDelete' }; 'Pass issued, valid 60 minutes' } 'removeLicences' { $out.undo = @{ action = 'addLicences' }; 'Licences removed' }
+            'removeGroups' { $out.undo = @{ action = 'addGroups' }; 'Removed from groups' } 'retire' { 'Retire sent to devices' } 'wipe' { 'Wipe sent' } 'sync' { 'Sync requested' }
+            'convertShared' { $out.undo = @{ action = 'convertUser' }; 'Mailbox is now shared' } 'managerAccess' { $out.undo = @{ action = 'removeManagerAccess'; manager = "$($Msg.params.manager)" }; "Full access given to $($Msg.params.manager)" }
+            'autoReply' { $out.undo = @{ action = 'autoReplyOff' }; 'Auto-reply on' } 'hideGal' { $out.undo = @{ action = 'showGal' }; 'Hidden from the address list' } 'removeForwarding' { 'No forwarding was set' }
+            'oneDrive' { 'Script ready to copy' } 'removeSecret' { 'Secret removed' } 'caTemplate' { $out.undo = @{ action = 'caDelete'; id = 'demo' }; 'Policy created in report-only' }
+            default { 'Done' }
+        }
+    }
+    else {
+        if ($ActionScopes.Contains($a)) { Confirm-AevActionScope $ActionScopes[$a] }
+        $u = [uri]::EscapeDataString($upn)
+        switch ($a) {
+            'block' { Invoke-AevGraphWrite PATCH "v1.0/users/$u" @{ accountEnabled = $false }; $out.result = 'Sign-in blocked'; $out.undo = @{ action = 'unblock' } }
+            'unblock' { Invoke-AevGraphWrite PATCH "v1.0/users/$u" @{ accountEnabled = $true }; $out.result = 'Sign-in unblocked' }
+            'revoke' { Invoke-AevGraphWrite POST "v1.0/users/$u/revokeSignInSessions" $null; $out.result = 'All sessions revoked' }
+            'resetMfa' {
+                $map = @{ '#microsoft.graph.microsoftAuthenticatorAuthenticationMethod' = 'microsoftAuthenticatorMethods'; '#microsoft.graph.fido2AuthenticationMethod' = 'fido2Methods'; '#microsoft.graph.softwareOathAuthenticationMethod' = 'softwareOathMethods'; '#microsoft.graph.emailAuthenticationMethod' = 'emailMethods'; '#microsoft.graph.windowsHelloForBusinessAuthenticationMethod' = 'windowsHelloForBusinessMethods'; '#microsoft.graph.temporaryAccessPassAuthenticationMethod' = 'temporaryAccessPassMethods'; '#microsoft.graph.phoneAuthenticationMethod' = 'phoneMethods' }
+                $ms = @((Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u/authentication/methods" -ErrorAction Stop).value | Where-Object { $map[$_.'@odata.type'] })
+                $n = 0; foreach ($x in @($ms | Sort-Object { $_.'@odata.type' -eq '#microsoft.graph.phoneAuthenticationMethod' })) { try { Invoke-AevGraphWrite DELETE "v1.0/users/$u/authentication/$($map[$x.'@odata.type'])/$($x.id)" $null; $n++ } catch { } }
+                $out.result = "$n method(s) removed. The user registers again at the next sign-in."
+            }
+            'tap' { $r = Invoke-AevGraphWrite POST "v1.0/users/$u/authentication/temporaryAccessPassMethods" @{ lifetimeInMinutes = 60; isUsableOnce = $false }; $out.secret = "$($r.temporaryAccessPass)"; $out.result = 'Pass issued, valid 60 minutes'; $out.undo = @{ action = 'tapDelete'; id = "$($r.id)" } }
+            'tapDelete' { Invoke-AevGraphWrite DELETE "v1.0/users/$u/authentication/temporaryAccessPassMethods/$($Msg.params.id)" $null; $out.result = 'Pass deleted' }
+            'removeLicences' {
+                $usr = Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u`?`$select=id,licenseAssignmentStates" -ErrorAction Stop
+                $direct = @($usr.licenseAssignmentStates | Where-Object { -not $_.assignedByGroup } | ForEach-Object { $_.skuId } | Select-Object -Unique)
+                if ($direct.Count) { Invoke-AevGraphWrite POST "v1.0/users/$u/assignLicense" @{ addLicenses = @(); removeLicenses = @($direct) } | Out-Null }
+                $grp = @($usr.licenseAssignmentStates | Where-Object { $_.assignedByGroup }).Count
+                $out.result = "$($direct.Count) licence(s) removed$(if ($grp) { ". $grp come from groups and go when the user leaves those groups" })"; $out.undo = @{ action = 'addLicences'; skus = $direct }
+            }
+            'addLicences' { Invoke-AevGraphWrite POST "v1.0/users/$u/assignLicense" @{ addLicenses = @($Msg.params.skus | ForEach-Object { @{ skuId = "$_" } }); removeLicenses = @() } | Out-Null; $out.result = 'Licences restored' }
+            'removeGroups' {
+                $uid = (Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u`?`$select=id" -ErrorAction Stop).id
+                $gs = @((Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u/memberOf/microsoft.graph.group?`$select=id,displayName,groupTypes,onPremisesSyncEnabled,mailEnabled,securityEnabled&`$top=999" -ErrorAction Stop).value |
+                        Where-Object { -not $_.onPremisesSyncEnabled -and @($_.groupTypes) -notcontains 'DynamicMembership' -and (-not $_.mailEnabled -or @($_.groupTypes) -contains 'Unified') })
+                $done = @(); foreach ($g in $gs) { try { Invoke-AevGraphWrite DELETE "v1.0/groups/$($g.id)/members/$uid/`$ref" $null; $done += "$($g.id)" } catch { } }
+                $out.result = "Removed from $($done.Count) of $($gs.Count) group(s). Synced, dynamic and distribution groups are left alone."; $out.undo = @{ action = 'addGroups'; groups = $done; userId = $uid }
+            }
+            'addGroups' { foreach ($g in @($Msg.params.groups)) { try { Invoke-AevGraphWrite POST "v1.0/groups/$g/members/`$ref" @{ '@odata.id' = "https://graph.microsoft.com/v1.0/directoryObjects/$($Msg.params.userId)" } } catch { } }; $out.result = 'Group membership restored' }
+            'retire' { $ds = @((Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u/managedDevices?`$select=id,deviceName" -ErrorAction Stop).value); foreach ($d in $ds) { Invoke-AevGraphWrite POST "v1.0/deviceManagement/managedDevices/$($d.id)/retire" $null }; $out.result = "Retire sent to $($ds.Count) device(s)" }
+            'wipe' { Invoke-AevGraphWrite POST "v1.0/deviceManagement/managedDevices/$($t.id)/wipe" @{ keepEnrollmentData = $false; keepUserData = $false }; $out.result = 'Wipe sent' }
+            'sync' { Invoke-AevGraphWrite POST "v1.0/deviceManagement/managedDevices/$($t.id)/syncDevice" $null; $out.result = 'Sync requested' }
+            'removeSecret' { Invoke-AevGraphWrite POST "v1.0/applications/$($t.id)/removePassword" @{ keyId = "$($Msg.params.keyId)" }; $out.result = 'Secret removed' }
+            'caTemplate' {
+                $tpl = $AevCaTemplates["$($Msg.params.template)"]; if (-not $tpl) { throw 'Unknown template.' }
+                $body = $tpl.Clone(); $body.state = 'enabledForReportingButNotEnforced'
+                $bg = "$($script:Settings.BreakGlass)"; if ($bg) { $body.conditions.users.excludeGroups = @($bg -split '[,; ]+' | Where-Object { $_ -match '^[0-9a-f-]{36}$' }) }
+                $r = Invoke-AevGraphWrite POST 'v1.0/identity/conditionalAccess/policies' $body; $out.result = "Created '$($tpl.displayName)' in report-only"; $out.undo = @{ action = 'caDelete'; id = "$($r.id)" }
+            }
+            'caDelete' { Confirm-AevActionScope 'Policy.ReadWrite.ConditionalAccess'; Invoke-AevGraphWrite DELETE "v1.0/identity/conditionalAccess/policies/$($Msg.params.id)" $null; $out.result = 'Policy deleted' }
+            'convertShared' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -Type Shared -ErrorAction Stop; $out.result = 'Mailbox is now shared'; $out.undo = @{ action = 'convertUser' } }
+            'convertUser' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -Type Regular -ErrorAction Stop; $out.result = 'Mailbox is a user mailbox again' }
+            'managerAccess' { Confirm-AevExchangeSession; Add-MailboxPermission -Identity $upn -User "$($Msg.params.manager)" -AccessRights FullAccess -AutoMapping $true -ErrorAction Stop | Out-Null; $out.result = "Full access given to $($Msg.params.manager)"; $out.undo = @{ action = 'removeManagerAccess'; manager = "$($Msg.params.manager)" } }
+            'removeManagerAccess' { Confirm-AevExchangeSession; Remove-MailboxPermission -Identity $upn -User "$($Msg.params.manager)" -AccessRights FullAccess -Confirm:$false -ErrorAction Stop; $out.result = 'Manager access removed' }
+            'autoReply' { Confirm-AevExchangeSession; $txt = "$($Msg.params.message)"; Set-MailboxAutoReplyConfiguration -Identity $upn -AutoReplyState Enabled -InternalMessage $txt -ExternalMessage $txt -ErrorAction Stop; $out.result = 'Auto-reply on'; $out.undo = @{ action = 'autoReplyOff' } }
+            'autoReplyOff' { Confirm-AevExchangeSession; Set-MailboxAutoReplyConfiguration -Identity $upn -AutoReplyState Disabled -ErrorAction Stop; $out.result = 'Auto-reply off' }
+            'hideGal' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -HiddenFromAddressListsEnabled $true -ErrorAction Stop; $out.result = 'Hidden from the address list'; $out.undo = @{ action = 'showGal' } }
+            'showGal' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -HiddenFromAddressListsEnabled $false -ErrorAction Stop; $out.result = 'Shown in the address list again' }
+            'removeForwarding' {
+                Confirm-AevExchangeSession; $mb = Get-Mailbox -Identity $upn -ErrorAction Stop
+                $was = @{ smtp = "$($mb.ForwardingSmtpAddress)"; addr = "$($mb.ForwardingAddress)"; keep = [bool]$mb.DeliverToMailboxAndForward }
+                if (-not $was.smtp -and -not $was.addr) { $out.result = 'No forwarding was set' }
+                else { Set-Mailbox -Identity $upn -ForwardingSmtpAddress $null -ForwardingAddress $null -ErrorAction Stop; $out.result = "Forwarding to $($was.smtp)$($was.addr) removed"; $out.undo = @{ action = 'restoreForwarding'; was = $was } }
+            }
+            'restoreForwarding' { Confirm-AevExchangeSession; $w = $Msg.params.was; if ($w.smtp) { Set-Mailbox -Identity $upn -ForwardingSmtpAddress $w.smtp -DeliverToMailboxAndForward ([bool]$w.keep) -ErrorAction Stop } elseif ($w.addr) { Set-Mailbox -Identity $upn -ForwardingAddress $w.addr -DeliverToMailboxAndForward ([bool]$w.keep) -ErrorAction Stop }; $out.result = 'Forwarding restored' }
+            'oneDrive' { $out.result = 'Script ready to copy' }
+            default { throw "Unknown action '$a'." }
+        }
+    }
+    $entry = [ordered]@{ id = [guid]::NewGuid().ToString(); when = (Get-Date).ToUniversalTime().ToString('o'); by = "$(if ($script:DemoMode) { 'you (demo)' } else { (Get-MgContext).Account })"; action = $a; label = "$($AevActionLabels[$a])"; target = "$(if ($upn) { $upn } else { $t.name })"; reason = "$($Msg.reason)"; ok = $true; result = $out.result; undo = $out.undo; undone = $false; ref = "$($Msg.undoOf)" }
+    if ($out.undo) { $entry.undo = [ordered]@{ action = $out.undo.action; params = $out.undo; upn = $upn } }
+    Add-AevActionLog $entry
+    if ($Msg.undoOf) { Set-AevActionUndone "$($Msg.undoOf)" }
+    [ordered]@{ type = 'actionResult'; req = $req; ok = $true; result = $out.result; secret = $out.secret; entry = $entry }
+}
+
 function Get-AevUiPayload {
     param($Model, [switch]$Demo)
     $data = ConvertTo-AevExportObject $Model
@@ -5624,6 +6183,7 @@ function Get-AevUiPayload {
         notify = $script:Settings.Notify; webhooks = [ordered]@{ teams = [bool]"$($script:Settings.Webhooks.Teams)"; slack = [bool]"$($script:Settings.Webhooks.Slack)"; generic = [bool]"$($script:Settings.Webhooks.Generic)" }
     }
     $data['tracker'] = [ordered]@{ actions = $script:Settings.Actions; risk = $script:Settings.Risk }
+    $data['admin'] = [ordered]@{ actionsEnabled = [bool]($script:Settings.ActionsEnabled -or $script:DemoMode); exchange = [bool]$Model.ExchangeConnected; log = @(try { Get-AevActionLog } catch { }); scopes = $ActionScopes }
     $data
 }
 
@@ -12056,7 +12616,7 @@ function Test-AevV2 {
     try { [bool][Microsoft.Web.WebView2.Core.CoreWebView2Environment]::GetAvailableBrowserVersionString() } catch { $false }
 }
 function Send-AevUi {
-    param([hashtable]$Message)
+    param([System.Collections.IDictionary]$Message)
     if ($script:V2Core) { $script:V2Core.PostWebMessageAsJson(($Message | ConvertTo-Json -Depth 6 -Compress)) }
 }
 function Send-AevUiModel {
@@ -12106,6 +12666,8 @@ function Start-AevV2Collection {
                     $script:Model = $s.Model
                     try { Update-RiskAcceptance $script:Model } catch { }
                     if ($script:AzureResult -and -not $script:DemoMode) { try { Merge-AzureIntoModel } catch { } }
+                    if ($script:DemoMode) { try { Merge-AevExchange $script:Model (Get-AevExchangeDemo) } catch { Write-AevLog "Demo Exchange: $($_.Exception.Message)" } }
+                    elseif ($script:ExchangeResult) { try { Merge-AevExchange $script:Model $script:ExchangeResult } catch { } }
                     Send-AevUiModel
                     # Azure follows on its own: the demo estate straight away, a real one if the user connected before
                     if ($script:DemoMode) { $script:AzureResult = $null; try { Start-AzureCollection -Token 'demo' -Demo } catch { Write-AevLog "Demo Azure: $($_.Exception.Message)" } }
@@ -12207,6 +12769,14 @@ function Invoke-AevUiMessage {
         'scheduleWizard' { $Window = $script:V2Win; try { Show-ScheduleDialog } catch { Write-AevLog "schedule: $($_.Exception.Message)" } }
         'classic' { $script:V2Failed = $true; $script:V2Win.Close() }
         'connectAzure' { $Window = $script:V2Win; Invoke-AzureConnect }
+        'connectExchange' { Connect-AevExchange }
+        'setActionsEnabled' { $script:Settings.ActionsEnabled = [bool]$m.enabled; Save-AevSettings; Send-AevUi @{ type = 'admin'; actionsEnabled = [bool]$script:Settings.ActionsEnabled; log = @(Get-AevActionLog) } }
+        'action' {
+            try { $r = Invoke-AevAction $m }
+            catch { $r = [ordered]@{ type = 'actionResult'; req = "$($m.req)"; ok = $false; result = "$($_.Exception.Message)" }; try { Add-AevActionLog ([ordered]@{ id = [guid]::NewGuid().ToString(); when = (Get-Date).ToUniversalTime().ToString('o'); by = "$((Get-MgContext).Account)"; action = "$($m.action)"; label = "$($AevActionLabels["$($m.action)"])"; target = "$($m.target.upn)$($m.target.name)"; reason = "$($m.reason)"; ok = $false; result = "$($_.Exception.Message)"; undo = $null; undone = $false }) } catch { } }
+            $r['log'] = @(Get-AevActionLog)
+            Send-AevUi $r
+        }
         'setAction' {
             $key = "$($m.key)"; if (-not $key) { return }
             if ($m.action) { $script:Settings.Actions[$key] = @{ Owner = "$($m.action.Owner)"; Due = "$($m.action.Due)"; Status = "$($m.action.Status)"; Ticket = "$($m.action.Ticket)"; Notes = "$($m.action.Notes)"; Finding = "$($m.action.Finding)"; Updated = (Get-Date).ToString('yyyy-MM-dd HH:mm') } }

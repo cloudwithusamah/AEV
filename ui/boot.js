@@ -70,6 +70,8 @@
       else if (m.type === 'progress') Progress.show(m.text, m.pct);
       else if (m.type === 'theme') toggleTheme(m.theme);
       else if (m.type === 'toast') toast(m.text);
+      else if (m.type === 'actionResult') Act.onResult(m);
+      else if (m.type === 'admin') { Act.onAdmin(m); render(true); }
       else if (m.type === 'error') toast(m.text, true);
     });
     Host.send({ type: 'ready', theme });

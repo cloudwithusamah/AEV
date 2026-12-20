@@ -11,6 +11,17 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
   - **Insights**: attack paths built from what was collected, Conditional Access What If for any person and sign-in, Conditional Access gaps, sign-in patterns and Secure Score.
   - **360° pages** for every person, device, app and group, saying what stands out and which Conditional Access policies apply.
   - **Changes**, **Frameworks**, **Reports** (including scheduled reports), **Tenants**, **Permissions**, **Settings**, a notification panel and a command palette (Ctrl+K) that searches everything.
+- **Actions, off by default.** Turn them on in Settings and AEV can do the job, not just show it. Every action shows what it will do, needs a reason, asks Microsoft for its write permission the first time it is used (never at sign-in), and is written to a local activity log with an undo where Microsoft allows one.
+  - **Leavers**: block, sign out everywhere, convert to shared, give the manager access, auto-reply, hide from the address list, remove forwarding, OneDrive handover script, remove from cloud groups, retire devices and remove licences, in order, from one page, with a summary to paste into the ticket.
+  - **Helpdesk**: reset MFA, issue a Temporary Access Pass (shown once, never stored), block or unblock, sign out everywhere, and remove mailbox forwarding, from any person's page.
+  - **Conditional Access templates** created in report-only with break-glass accounts excluded: block legacy authentication, MFA for admins, phishing-resistant MFA for admins. Offered as **Fix it** on the matching findings.
+  - **Activity**: everything AEV changed, who did it and why, with undo.
+- **Config history** (TenantTrail, folded in): AEV saves Conditional Access, named locations, authentication strengths and methods, tenant and cross-tenant settings, compliance policies and device configurations at every refresh, compares them with the last copy, and shows what changed, who changed it (from the Entra and Intune audit logs) and whether it weakened or strengthened security. A change that weakens security is a finding.
+- **Sign-in errors explained**: failed sign-ins grouped by AADSTS code with what each one means and what to do, on the People page and on every person's page.
+- **Access settings**: named locations, authentication strengths, cross-tenant access and access reviews. New read-only permission: AccessReview.Read.All.
+- **Exchange Online** (optional, needs the ExchangeOnlineManagement module): mail flow rules, connectors, mailbox forwarding, delegations, DKIM, automatic forwarding and the preset security policies, with findings.
+- **Query**: ask a question of people, devices, sign-ins, guests, admin roles or app credentials, save it as a view and pin it to Today.
+- **Today** gains a Last 24 hours panel with config changes and actions, and pinned views.
 - **Toolbox**: 35 azureblog.co.uk tools running offline. The Conditional Access matrix, secret expiry checker, dynamic group tester, SKU lookup, email security check and change request writer open pre-filled with the tenant's data; the change request writer can start from any finding.
 - **Apple push certificate, ABM and VPP token expiry**, with findings when they expire or are within 30 days.
 - **Licence renewal calendar** from directory subscriptions: renewals, trials ending, grace and suspended.

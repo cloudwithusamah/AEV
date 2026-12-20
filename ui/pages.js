@@ -15,6 +15,11 @@ const NAV = [
     { id: 'licences', label: 'Licences & cost', icon: 'licence', area: 'licences' },
     { id: 'azure', label: 'Azure & servers', icon: 'azure', area: 'azure' },
     { id: 'tenant', label: 'Tenant & health', icon: 'tenant', area: 'tenant' }] },
+  { label: 'Act', items: [
+    { id: 'leaver', label: 'Leavers', icon: 'userx' },
+    { id: 'config', label: 'Config history', icon: 'history', badge: 'config' },
+    { id: 'query', label: 'Query', icon: 'filter' },
+    { id: 'activity', label: 'Activity', icon: 'pulse' }] },
   { label: 'Track', items: [
     { id: 'changes', label: 'Changes', icon: 'changes', badge: 'changes' },
     { id: 'frameworks', label: 'Frameworks', icon: 'shield' },
@@ -33,6 +38,7 @@ function renderNav() {
     let badge = '';
     if (it.badge === 'fix') { const c = open.filter(f => f.severity === 'High').length; badge = c ? `<span class="n red">${c}</span>` : ''; }
     else if (it.badge === 'changes') { const c = Store.rows('Changes').filter(x => x.Impact === 'Worse').length; badge = c ? `<span class="n amber">${c}</span>` : ''; }
+    else if (it.badge === 'config') { const c = Store.rows('ConfigChanges').filter(x => x.Risk === 'Weakens' && new Date(x.When) > Date.now() - 7 * 864e5).length; badge = c ? `<span class="n amber">${c}</span>` : ''; }
     else if (it.area) { const a = Store.area(AREAS.find(x => x.id === it.area)); if (a.high) badge = `<span class="n red">${a.high}</span>`; else if (a.medium) badge = `<span class="n amber">${a.medium}</span>`; }
     return `<a class="nav-item" href="#/${it.id}" data-nav="${it.id}">${icon(it.icon)}<span>${esc(it.label)}</span>${badge}</a>`;
   }).join('')}</div>`).join('') +
@@ -113,7 +119,7 @@ route('today', () => {
     <div class="today-top">${health}${map}</div>
     <div class="mt">${kpis}</div>
     <div class="cols c-wide mt">${nextPanel}${runway}</div>
-    <div class="mt">${changes}</div>`;
+    ${pinnedViews()}<div class="cols c2 mt">${changes}${Act.last24()}</div>`;
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -185,7 +191,7 @@ function findingCard(f) {
         <div><label class="lbl" for="d-${f.id}">Due</label><input class="field" id="d-${f.id}" type="date" data-tk="Due" value="${esc(a.Due || '')}"></div>
         <div><label class="lbl" for="s-${f.id}">Status</label><select class="field" id="s-${f.id}" data-tk="Status"${r ? ' disabled' : ''}>${['Open', 'In progress', 'Blocked', 'Done'].map(x => `<option${(a.Status || 'Open') === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
         <div><label class="lbl" for="t-${f.id}">Ticket or change</label><input class="field" id="t-${f.id}" data-tk="Ticket" value="${esc(a.Ticket || '')}" placeholder="e.g. CHG0012345"></div></div>
-      <div class="fb-actions">${f.powershell ? `<button class="btn sm" data-copy="${esc(f.powershell)}">${icon('copy', 14)} Copy PowerShell</button>` : ''}${f.doc ? `<button class="btn sm" data-host='${esc(JSON.stringify({ type: 'openUrl', url: f.doc, toast: 'Opens Microsoft Learn in your browser' }))}'>${icon('ext', 14)} Microsoft guidance</button>` : ''}<button class="btn sm" data-go="#/tool/change/${f.id}">${icon('doc', 14)} Draft a change</button>${r ? `<button class="btn sm" data-unrisk="${f.id}">Reopen</button>` : `<button class="btn sm" data-risk="${f.id}">${icon('flag', 14)} Accept the risk</button>`}
+      <div class="fb-actions">${Act.fixButton(f)}${f.powershell ? `<button class="btn sm" data-copy="${esc(f.powershell)}">${icon('copy', 14)} Copy PowerShell</button>` : ''}${f.doc ? `<button class="btn sm" data-host='${esc(JSON.stringify({ type: 'openUrl', url: f.doc, toast: 'Opens Microsoft Learn in your browser' }))}'>${icon('ext', 14)} Microsoft guidance</button>` : ''}<button class="btn sm" data-go="#/tool/change/${f.id}">${icon('doc', 14)} Draft a change</button>${r ? `<button class="btn sm" data-unrisk="${f.id}">Reopen</button>` : `<button class="btn sm" data-risk="${f.id}">${icon('flag', 14)} Accept the risk</button>`}
         <span class="fw-tags">${f.tags.map(t => `<span class="tag t-accent">${esc(t)}</span>`).join('')}</span></div>
     </div></article>`;
 }
