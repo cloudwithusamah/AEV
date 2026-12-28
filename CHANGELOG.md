@@ -5,23 +5,30 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 ## [2.0.0] - 2027-01-15 (unreleased)
 
 ### Added
-- **A new interface.** Overview, Explore, Track and Manage replace the flat list of 19 pages. Drawn with HTML in Microsoft Edge WebView2 inside the same app, in light and dark; `-ClassicUI` (or a missing WebView2 runtime) opens the 1.x interface.
-  - **Today**: the health score, an estate map that scores each area on its own open issues, what to fix next, an expiry runway for the next 60 days, and what changed since the last refresh.
-  - **Fix list**: every finding with why it matters, how to fix it, PowerShell, an owner, a due date, a status, a ticket number and framework tags. Accepting a risk needs a reason and a review date. Shared with the classic interface, so both show the same progress.
-  - **Insights**: attack paths built from what was collected, Conditional Access What If for any person and sign-in, Conditional Access gaps, sign-in patterns and Secure Score.
-  - **360° pages** for every person, device, app and group, saying what stands out and which Conditional Access policies apply.
-  - **Changes**, **Frameworks**, **Reports** (including scheduled reports), **Tenants**, **Permissions**, **Settings**, a notification panel and a command palette (Ctrl+K) that searches everything.
-- **Actions, off by default.** Turn them on in Settings and AEV can do the job, not just show it. Every action shows what it will do, needs a reason, asks Microsoft for its write permission the first time it is used (never at sign-in), and is written to a local activity log with an undo where Microsoft allows one.
-  - **Leavers**: block, sign out everywhere, convert to shared, give the manager access, auto-reply, hide from the address list, remove forwarding, OneDrive handover script, remove from cloud groups, retire devices and remove licences, in order, from one page, with a summary to paste into the ticket.
-  - **Helpdesk**: reset MFA, issue a Temporary Access Pass (shown once, never stored), block or unblock, sign out everywhere, and remove mailbox forwarding, from any person's page.
-  - **Conditional Access templates** created in report-only with break-glass accounts excluded: block legacy authentication, MFA for admins, phishing-resistant MFA for admins. Offered as **Fix it** on the matching findings.
-  - **Activity**: everything AEV changed, who did it and why, with undo.
+- **A new interface.** Your estate drawn as a place: eight areas as blocks of buildings, a red roof for each high-priority issue. Drawn with HTML in Microsoft Edge WebView2 inside the same app. Themes: light, dark, true black and high contrast, with a choice of accent colour. `-ClassicUI` (or a missing WebView2 runtime) opens the 1.x interface.
+- **Everything opens.** Every number, dot, bar, row and name opens a side panel with what is behind it, and most things in the panel open too. Any panel can fill the window, and tables have a column picker.
+- **Still read-only, and now tested for it.** An automatic check reads AEV's code on every build and fails if a write permission, a changing request or a changing command is ever added.
+- **Estate map**: how people, roles, policies, groups and apps connect. **What one account can reach**: pick a person or app and see what an attacker would get. **Attack routes** drawn step by step, with the best place to cut each one.
+- **Security**: a world map of sign-ins, unusual sign-ins (impossible travel, new countries, password guessing, odd hours), which departments Conditional Access really covers for each way of signing in, and **policy impact**: who a policy would touch, using sign-ins that already happened, before you turn it on.
+- **People**: compare two people ("why can she open it and I can't?"), a leaver check that lists what is left behind with steps to copy, a starter check, guests to review, and admins ranked by exposure. Group membership and app access are read live, only when you open someone.
+- **Where is this group used?** Policies, licences, apps, Intune and nested groups.
+- **Fix list**: quick wins placed by work and effect, a **plan** you drag into weeks with a forecast score, and a **fix pack** with steps, PowerShell to read and run yourself, how to undo each fix and a change request.
+- **Full pages** for every person, device, app and group: what stands out, a timeline, what they can reach and the Conditional Access policies that apply.
+- **Boards** (Executive, Security, Cost, Devices or your own, by drag and drop) and a **present mode** for walls and calls (F11).
+- **Ask in plain words**: "guests not seen for 90 days", "people in Finance without MFA". Worked out on your PC with no AI service, and it shows how it read the question. Pin answers to Today.
+- **Time machine**: slide back through saved snapshots to see what was fixed, what is new and who changed what.
+- **Deadlines**: your own expiry dates, Microsoft's message centre matched to what you have, and Windows end-of-support dates, on one page.
+- **Licence planner and Azure forecast**: try a change and see the saving and what people would lose, and where Azure spend is heading.
+- **App risk ranking** by permissions, secrets, ownership and use.
+- **Reports**: a board pack, an as-built document and a weekly summary, as Word or PDF.
+- **Snapshot to share**: this whole interface in one web file, with people, devices, servers, sites, apps, addresses and domains swapped for made-up names if you choose.
+- **Watch list**: star a person, device, app, group or policy and see on Today when it changes.
+- **Hide names**: one button blurs people, devices and addresses for screenshots and calls.
+- **Tenants side by side**, a first-run tour, and a Today page you can rearrange.
 - **Config history** (TenantTrail, folded in): AEV saves Conditional Access, named locations, authentication strengths and methods, tenant and cross-tenant settings, compliance policies and device configurations at every refresh, compares them with the last copy, and shows what changed, who changed it (from the Entra and Intune audit logs) and whether it weakened or strengthened security. A change that weakens security is a finding.
 - **Sign-in errors explained**: failed sign-ins grouped by AADSTS code with what each one means and what to do, on the People page and on every person's page.
 - **Access settings**: named locations, authentication strengths, cross-tenant access and access reviews. New read-only permission: AccessReview.Read.All.
 - **Exchange Online** (optional, needs the ExchangeOnlineManagement module): mail flow rules, connectors, mailbox forwarding, delegations, DKIM, automatic forwarding and the preset security policies, with findings.
-- **Query**: ask a question of people, devices, sign-ins, guests, admin roles or app credentials, save it as a view and pin it to Today.
-- **Today** gains a Last 24 hours panel with config changes and actions, and pinned views.
 - **Toolbox**: 35 azureblog.co.uk tools running offline. The Conditional Access matrix, secret expiry checker, dynamic group tester, SKU lookup, email security check and change request writer open pre-filled with the tenant's data; the change request writer can start from any finding.
 - **Apple push certificate, ABM and VPP token expiry**, with findings when they expire or are within 30 days.
 - **Licence renewal calendar** from directory subscriptions: renewals, trials ending, grace and suspended.
@@ -34,9 +41,13 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 - JSON export schema 2 adds findings with guidance, snapshot history and the Conditional Access model.
 
 ### Changed
+- **The one-line install and in-app update now bring the whole app.** They download the release zip (the program, the interface and the WebView2 files) instead of `AEV.exe` alone. If you download by hand, use the zip: `AEV.exe` on its own opens the classic interface.
+- Counts read properly: "3 apps", not "3 app(s)".
 - **The health score is on a curve.** It is 100 with nothing to fix and falls more slowly as issues pile up, so a busy tenant still moves when something is fixed instead of sitting at 0.
 
 ### Fixed
+- **Hotpatched devices are no longer counted as behind on updates**. They sit on a lower build number than the standard update for the same month and are just as secure.
+- Windows 11 26H2 and 26H1 are recognised by name.
 - The health score could drop to 0 after Azure was added, because the merge used the old straight-line formula.
 - The latest snapshot, the change list and the Health checks tile now include Azure findings once Azure has been read.
 - App registration audience showed as "Azure ADMy Org"; it now reads Single tenant, Multitenant and so on.

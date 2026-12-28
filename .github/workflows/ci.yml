@@ -41,6 +41,10 @@ jobs:
           $window = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
           Write-Host "XAML loaded: $($window.GetType().FullName)"
 
+      - name: Read-only guard (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\Test-ReadOnly.ps1
+
       - name: Demo tenant smoke test (headless)
         shell: powershell
         run: .\tests\Test-Demo.ps1 -OutputPath .\out\demo
@@ -51,6 +55,16 @@ jobs:
           powershell -NoProfile -STA -ExecutionPolicy Bypass -File .\AEV.ps1 -Demo -AcceptTerms -SelfTest -OutputPath .\out\demo
           $code = $LASTEXITCODE
           if (Test-Path .\out\demo\selftest.txt) { Get-Content .\out\demo\selftest.txt | ForEach-Object { if ($_ -like 'FAIL*') { Write-Host "::error::$_" } else { Write-Host $_ } } }
+          if ($code -ne 0) { exit 1 }
+
+      - name: 2.0 interface self-test (the real window, on the demo tenant)
+        shell: powershell
+        env:
+          AEV_SELFTEST_UI: '2'
+        run: |
+          powershell -NoProfile -STA -ExecutionPolicy Bypass -File .\AEV.ps1 -Demo -AcceptTerms -SelfTest -OutputPath .\out\demo\shots
+          $code = $LASTEXITCODE
+          if (Test-Path .\out\demo\shots\selftest-ui.txt) { Get-Content .\out\demo\shots\selftest-ui.txt | ForEach-Object { if ($_ -like 'FAIL*') { Write-Host "::error::$_" } else { Write-Host $_ } } }
           if ($code -ne 0) { exit 1 }
 
       - name: Upload demo reports
@@ -75,12 +89,25 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-          $files = '.\AEV.ps1', '.\build\Build-Exe.ps1', '.\build\New-ReleaseBundle.ps1', '.\tests\Test-Demo.ps1', '.\install.ps1'
+          $files = '.\AEV.ps1', '.\build\Build-Exe.ps1', '.\build\New-ReleaseBundle.ps1', '.\tests\Test-Demo.ps1', '.\tests\Test-ReadOnly.ps1', '.\install.ps1'
           $results = @(foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Severity Error })
           foreach ($r in $results) { Write-Host "::error file=$($r.ScriptName),line=$($r.Line)::$($r.RuleName): $($r.Message)" }
           $results | Format-Table ScriptName, Line, RuleName, Message -AutoSize -Wrap
           if ($results.Count) { exit 1 }
           Write-Host 'PSScriptAnalyzer: no errors.'
+
+  # Opens every page of the 2.0 interface in a browser on the demo data, opens everything on them, uses it like a
+  # person would, and checks the numbers it shows against the raw data.
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - run: node tests/ui-smoke.js
+      - run: node tests/ui-actions.js
 
   # Builds the Microsoft Store package, installs it on the runner and runs the UI self-test from inside
   # the package, so the Store edition is exercised the way a Store user would run it.

@@ -8,6 +8,8 @@ AEV is a desktop tool. It has **no server, no telemetry and no analytics**. The 
 |---|---|---|
 | Microsoft Graph (`graph.microsoft.com`) | Reading your Microsoft 365, Entra ID and Intune configuration | Read-only requests made with your own sign-in |
 | Azure Resource Manager (`management.azure.com`) | The optional Azure view | Read-only requests made with your own sign-in |
+| Exchange Online (`outlook.office365.com`) | Only if you choose *Connect Exchange Online* | Read-only requests made with your own sign-in |
+| Your PC's DNS server | Checking SPF, DKIM and DMARC | Lookups for your own email domains |
 | Microsoft sign-in (`login.microsoftonline.com`) | Signing in | Handled by Microsoft's own sign-in libraries |
 | GitHub (`api.github.com`) | Optional update check | A request for the latest release version. No tenant data. |
 | PowerShell Gallery | Only if you agree to install a missing module | Standard module download |
@@ -20,12 +22,16 @@ AEV is a desktop tool. It has **no server, no telemetry and no analytics**. The 
 | Location | Contents |
 |---|---|
 | `%APPDATA%\AEV\settings.json` | Your settings, saved views, saved tenants, action tracker, accepted risks, webhook links and when you accepted the terms |
-| `%LOCALAPPDATA%\AEV\history` | Daily snapshots of headline numbers, used for trends and Compare |
+| `%APPDATA%\AEV\v2-state.json` | Your plan, boards, watch list, pinned questions and column choices |
+| `%LOCALAPPDATA%\AEV\history` | Snapshots taken at each refresh: headline numbers, the names of open issues, Global Admins and policies, and a copy of policy settings, used by the time machine and Setting changes |
+| `%LOCALAPPDATA%\AEV\WebView2` | The working folder of the Microsoft Edge WebView2 control that draws the interface |
 | `%LOCALAPPDATA%\AEV\aev.log` | Error log. It does not contain tokens. |
 | Microsoft's token caches | Managed by the Microsoft Graph and Az PowerShell modules |
 | Wherever you choose | Any reports and exports you save |
 
 Delete these folders to remove everything AEV has stored.
+
+**Snapshots you share.** *Reports > Snapshot to share* writes one web file with the data inside it. With *Hide names* on, people, devices, servers, sites, files, apps, groups, addresses, IPs and domains are swapped for made-up names. Policy names, job titles, departments and numbers stay, so read it through before you send it. With real names on, treat the file like the data itself.
 
 ## Microsoft Store edition
 

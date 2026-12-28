@@ -25,6 +25,8 @@ AEV uses **delegated, read-only** Microsoft Graph permissions. Delegated means A
 | `SharePointTenantSettings.Read.All` | SharePoint and OneDrive sharing settings |
 | `DeviceManagementServiceConfig.Read.All` | Windows Autopilot devices |
 | `DeviceManagementApps.Read.All` | Intune app install status |
+| `AccessReview.Read.All` | Access reviews |
+| `Sites.Read.All` | Anyone and organisation-wide sharing links on SharePoint sites |
 | `ThreatHunting.Read.All` | Defender for Endpoint coverage (advanced hunting) |
 | `BitLockerKey.ReadBasic.All` | Which devices have a BitLocker recovery key escrowed (key metadata only, never the key itself) |
 | `TeamworkDevice.Read.All` | Teams Rooms and Teams device health |

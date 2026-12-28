@@ -13,7 +13,7 @@ AEV (Azure Estate Viewer) is free, open-source software released under the MIT L
 - Do not use AEV to access, collect or monitor information you are not entitled to see.
 
 ## 3. Read-only, but you are responsible for changes you make
-- AEV asks Microsoft for read-only permissions and does not change your tenant, devices or Azure resources.
+- AEV asks Microsoft for read-only permissions and does not change your tenant, devices or Azure resources. An automatic test on every build checks that this stays true.
 - Some findings include suggested fixes and PowerShell. These are examples only. Review and test them, and follow your change process, before you run anything. You are responsible for any change you make, with or without AEV's suggestions.
 
 ## 4. Your data and privacy

@@ -58,18 +58,19 @@ It is read-only. AEV never changes anything in your tenant. It runs on your PC, 
 
 WHAT YOU GET
 
-- A health score out of 100 and a plain-English list of what to fix first, with why each item matters and how to fix it.
-- Identity: MFA registration and policy coverage, Conditional Access gap analysis, privileged roles, risky users, legacy authentication.
-- Devices: Intune compliance, Windows versions and patch levels, stale devices.
-- Licences: what you pay for, what is unused, and what you could save each month.
-- Apps and single sign-on: secrets and certificates about to expire, risky app permissions, SAML signing certificates.
-- Azure: cost, forecast, anomalies, exposed management ports, untagged resources, Key Vault expiry.
-- Servers: Azure Arc connection status, operating systems out of support, missing updates.
-- Attack paths: weaknesses that combine into a route to admin rights.
-- A remediation tracker: give every finding an owner and a due date, accept a risk with a reason and a review date, and raise a ticket in ServiceNow, Jira, Azure DevOps or GitHub.
-- A portfolio view for people who look after several tenants, with side-by-side comparison and drift from a baseline.
-- Dashboards for executives, security, identity, endpoints and cost, a TV mode for wallboards, and trends over time.
-- Reports in HTML, PDF, Excel, CSV and JSON, on demand or on a schedule, with alerts to Teams or Slack.
+- Your estate drawn as a place. Each block is an area, and a red roof means something there needs you. Click anything to see what is behind it.
+- A health score out of 100 and a plain-English list of what to fix first, with why it matters, how to fix it and a week-by-week plan.
+- A map of how people, roles, policies and apps connect, what one stolen account could reach, and where to cut the route.
+- Security: a world map of sign-ins, unusual sign-ins, who Conditional Access really covers, and who a new policy would affect before you turn it on.
+- People: compare two people, check a leaver, check a new starter, review guests.
+- Devices: Intune compliance, Windows versions and patch levels, Defender coverage.
+- Licences and Azure: what you pay for, what is unused, what you could save and where spend is heading.
+- Apps: a risk ranking, and secrets and certificates about to expire.
+- Deadlines: your own expiry dates, Microsoft's changes and Windows end of support on one page.
+- A time machine: slide back to see what changed and who changed it.
+- Ask in plain words: "guests not seen for 90 days". It is worked out on your PC, with no AI service.
+- Boards for a wall or a call, and reports in Word, PDF, Excel, HTML and JSON, on demand or on a schedule.
+- 35 offline admin tools.
 
 TRY IT WITHOUT SIGNING IN
 
@@ -89,8 +90,7 @@ AEV is free and open source under the MIT licence. It is an independent project 
 ### What's new in this version
 
 ```
-First release in the Microsoft Store. Same app as the GitHub release, installed and updated by Windows.
-New in 1.4: a rebuilt Overview, a remediation tracker with accepted risks, attack paths, Conditional Access gap analysis, a licence optimiser, a multi-tenant portfolio, a Trends dashboard and alerts to Teams or Slack.
+A new AEV. Your estate drawn as a place you can click into, a side panel behind every number, a map of what one stolen account could reach, sign-ins on a world map, policy impact before you turn a policy on, a week-by-week plan, a time machine, questions in plain words, boards, Word reports and a snapshot you can share with names hidden. Still read-only. The 1.x interface is one click away in Settings.
 ```
 
 ### Product features (one per box)
@@ -102,10 +102,10 @@ Microsoft 365, Entra ID, Intune, Azure and Arc servers in one place
 Conditional Access gap analysis and attack paths
 Expiring secrets, certificates and SAML signing certificates in one report
 Licence optimiser with monthly and annual savings
-Remediation tracker with owners, due dates and accepted risks
+A week-by-week plan with owners and a forecast score
 Multi-tenant portfolio with comparison and drift
-Dashboards and a TV mode for wallboards
-Reports in HTML, PDF, Excel, CSV and JSON, on demand or scheduled
+Boards for a wall or a call
+Reports in Word, PDF, Excel, HTML and JSON, on demand or scheduled
 Alerts to Teams, Slack or any webhook
 Built-in demo tenant: explore everything without signing in
 Runs locally: no cloud service, no telemetry
@@ -147,14 +147,16 @@ Terms of use: https://github.com/cloudwithusamah/AEV/blob/main/TERMS.md
 
 | File | Caption |
 |---|---|
-| store-1-overview.png | Health score, what to fix first and what is worth knowing |
-| store-2-executive.png | Executive dashboard: the whole estate at a glance |
-| store-3-actions.png | Remediation tracker: owners, due dates and accepted risks |
-| store-4-insights.png | Attack paths and Conditional Access gap analysis |
-| store-5-portfolio.png | Every tenant you manage, side by side |
-| store-6-security.png | Security dashboard |
-| store-7-trends.png | Trends over time |
-| store-8-overview-dark.png | Dark mode |
+| 1-today.png | Your estate as a place. Red roofs need you first |
+| 2-sign-in-map.png | Where people sign in, and who was refused |
+| 3-reach.png | What an attacker could reach from one account |
+| 4-plan.png | Drag fixes into weeks and watch the score |
+| 5-person.png | Click anyone for the whole story |
+| 6-coverage.png | Who Conditional Access really covers |
+| 7-board.png | Boards for a wall or a call |
+| 8-today-dark.png | Dark, true black and high contrast too |
+
+They are in `store/listing/screenshots`, 1920 x 1080, taken from the demo tenant.
 
 ### Store logos
 

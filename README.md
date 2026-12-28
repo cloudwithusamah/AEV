@@ -29,12 +29,17 @@ Identity, security, licences, devices, apps and service health, in a fast, nativ
 
 </div>
 
-<!-- Screenshots: save docs/screenshots/overview-light.png and overview-dark.png after your first run, then remove this comment wrapper.
 <p align="center">
-  <img src="docs/screenshots/overview-light.png" width="49%" alt="AEV overview, light theme"/>
-  <img src="docs/screenshots/overview-dark.png" width="49%" alt="AEV overview, dark theme"/>
+  <img src="docs/screenshots/today.png" width="820" alt="The Today screen: the estate drawn as eight blocks of buildings, with red roofs for high-priority issues and the health score beside it"/>
 </p>
--->
+<p align="center">
+  <img src="docs/screenshots/sign-in-map.png" width="49%" alt="A world map of sign-ins, with refused attempts in red"/>
+  <img src="docs/screenshots/reach.png" width="49%" alt="What an attacker could reach from one stolen account"/>
+</p>
+<p align="center">
+  <img src="docs/screenshots/plan.png" width="49%" alt="The plan: fixes dragged into weeks with a forecast score"/>
+  <img src="docs/screenshots/today-dark.png" width="49%" alt="The Today screen in dark"/>
+</p>
 
 ---
 
@@ -45,51 +50,38 @@ Most IT teams answer "how healthy is our tenant?" by clicking through half a doz
 - **One view of everything.** Entra ID, Microsoft 365, Intune, Defender and Service Health together.
 - **Answers, not just data.** 50+ automated health checks flag what needs attention, and each one explains why it matters, how to fix it, and gives a PowerShell starting point.
 - **Knows what changed.** Every refresh is compared with the last one: new Global Admins, new issues, Secure Score drops, and trends over time.
-- **Read-only and private.** AEV uses your own sign-in with read-only Graph permissions. It runs entirely on your PC, with no server and no telemetry.
-- **Zero infrastructure.** A single PowerShell script, or a signed `.exe`. Nothing to host and no agents to deploy.
-- **Feels like Windows.** Fluent design, light and dark themes, your accent colour, Windows 11 rounded corners.
+- **Read-only and private.** AEV uses your own sign-in with read-only Graph permissions, and [a test on every build](tests/Test-ReadOnly.ps1) fails if that ever stops being true. It runs entirely on your PC, with no server and no telemetry.
+- **Zero infrastructure.** A PowerShell script or an `.exe`. Nothing to host and no agents to deploy.
 
 ## Features
 
+Everything you see opens: click a number, a dot, a bar or a name to see what is behind it.
+
 | | |
 |---|---|
-| **Overview** | Personal homepage: health score dial, estate health summary, pinned tiles with sparklines and deltas, Secure Score trend, devices by platform, licence utilisation, top priorities, recent changes |
-| **Users** | Members, guests, disabled, never signed in, inactive accounts, licensed-but-disabled accounts, guest lifecycle by organisation, unredeemed invitations |
-| **Licences** | Purchased vs assigned per SKU, spare seats, licences wasted on disabled or inactive accounts, **estimated monthly savings** from your own price list |
-| **Security** | Secure Score with trend and comparison to similar tenants, improvement actions ranked by points, Defender XDR alerts, risky users, **sign-in heatmap**, sign-ins by country, **legacy authentication** use |
-| **Identity** | MFA registration, **MFA policy coverage gaps** (who no enabled CA policy protects), Conditional Access, break-glass account checks, authentication methods policy, privileged roles including PIM, **Conditional Access What If**, admin account hygiene, phishing-resistant MFA rollout, PIM activation history |
-| **Devices** | Intune compliance, stale and unencrypted devices, Windows 10 to 11 by release, **Defender for Endpoint coverage and exposure**, app install failures, update rings, Autopilot, **patch level by release**, BitLocker keys not escrowed, Teams Rooms health |
-| **Groups & Teams** | Group types, Teams, dynamic groups, ownerless Microsoft 365 groups |
-| **Apps & SSO** | Expiring app secrets and certificates, SAML signing-certificate expiry, **risky OAuth consents and application permissions**, stale and ownerless app registrations |
-| **Collaboration** | SharePoint/OneDrive external sharing, licensed shared mailboxes, mailboxes near quota, public and ownerless Teams, **mail forwarded externally** (scheduled reports with app-only sign-in), sensitivity labels, DLP alerts |
-| **Service Health** | Open incidents and advisories, per-service status, Message centre deadlines |
-| **Usage & Storage** | Active users per workload, mailbox, OneDrive and SharePoint storage, sites with no recent activity, **Microsoft 365 Copilot adoption** |
-| **Azure** (optional) | Month-to-date cost, **6-month trend and forecast**, VMs stopped but still billed, Advisor, orphaned disks and IPs, Defender for Cloud, **Backup coverage**, **reservations and savings plans**, **Policy compliance**, **Key Vault expiry**, **tag hygiene**, **internet-exposed management ports** |
-| **Servers** (optional) | Every **Azure Arc**-enabled server: connection status, OS and support end date, ESU licence status for 2012/2016, missing critical and security updates, pending reboots, **patch history and schedules**, Azure Monitor and Defender agent coverage, failed extensions, outdated agents, SQL Server instances with **support dates** |
-| **Dashboards** | Six one-screen dashboards (Executive, Security, Identity, Endpoints, Cost, Infrastructure) that always fit the window, plus a full-screen **TV mode** wallboard that cycles through them |
-| **Benchmarks** | 30+ CIS Microsoft 365 Foundations controls scored pass/fail from read-only data, plus your own custom checks |
-| **Changes** | What changed since the last refresh, trend charts, and **compare any two snapshots** side by side |
-| **Tenant** | Organisation details, domains, directory sync status |
+| **Today** | Your estate drawn as a place, with a red roof for each high-priority issue. The score, quick wins, what is running out and what changed. Rearrange it to suit you |
+| **Fix list** | 75+ checks, each with why, how, PowerShell, an owner and a due date. Quick wins, a week-by-week plan with a forecast score, and a fix pack to hand over |
+| **Estate map** | How people, roles, policies, groups and apps connect, what one stolen account could reach, and the routes an attacker could take with the best place to cut each one |
+| **Boards** | Executive, Security, Cost and Devices, or build your own by drag and drop. Present mode for walls and calls |
+| **People** | Everyone, admins ranked by exposure, MFA and passkeys, guests to review, **compare two people**, leaver and starter checks |
+| **Security** | Sign-in map, unusual sign-ins, **who Conditional Access really covers**, **policy impact before you turn it on**, What If, Secure Score and alerts |
+| **Devices** | Compliance, patch level (hotpatch included), Defender coverage, Apple tokens, app installs, Autopilot, Teams Rooms |
+| **Apps** | Risk ranking, expiring secrets and certificates, permissions, dormant apps |
+| **Data and sharing** | Oversharing, Copilot readiness, SPF, DKIM and DMARC, mailboxes, labels, optional Exchange Online |
+| **Licences and cost** | Waste, renewals and a planner that shows the saving and what people would lose |
+| **Azure and servers** (optional) | Cost and forecast, Advisor, exposure, backup, Key Vault, tags and policy, Azure Arc servers and patching |
+| **Deadlines** | Your expiry dates, Microsoft's changes matched to what you have, and Windows end of support |
+| **Time machine** | Slide back to see what was fixed, what is new and who changed which setting |
+| **Frameworks** | CIS, Cyber Essentials, CISA SCuBA and Zero Trust, with an evidence pack. Add your own checks in [checks/](checks/) |
+| **Ask** | "People in Finance without MFA". Worked out on your PC, with no AI service |
+| **Toolbox** | 35 azureblog.co.uk tools, offline, filled in with your tenant where it helps |
 
 Plus:
-- **Global search** (`Ctrl+K`) across every user, device, group, app and policy AEV loaded.
-- **Filter views, saved views, column chooser** and instant search on every table, plus compact or comfortable density.
-- **Details drawer.** Double-click any row for the full record, with **Open in portal** deep links to Entra, Intune, Azure and the M365 admin centre.
-- **Copy as PowerShell** on tables and findings: the Microsoft Graph SDK command that lists the same data.
-- **Export** any table to CSV, or the whole estate to an **HTML report, a PDF, an Excel workbook** with every table as a sheet, **JSON** in a stable, versioned format for pipelines and IaC tooling, or **Markdown** for wikis and client reports.
-- **Multi-tenant switcher** in the title bar for MSPs and multi-tenant organisations.
-- **Actions:** a remediation tracker with owners, due dates and tickets, plus a risk register for findings you choose to accept.
-- **Portfolio:** every tenant you manage on one screen, with side-by-side comparison and baseline drift.
-- **Insights:** attack paths, Conditional Access gap analysis, identity hygiene scores, a licence optimiser, Azure cost anomalies and a sign-in map.
-- **Alerts to Teams, Slack or any webhook**, and an expiring credentials report you can schedule on its own (`-Report -Only Credentials`).
-- **Build your own dashboards**, pick a time range, share an interactive web page, and run a live auto-refreshing wallboard.
-- **Command palette (Ctrl+K)**, a setup checker with redacted diagnostics, and a script to create your own read-only app registration.
-- **Headless mode** for scheduled reports, with optional email delivery, plus a **scheduled report wizard** in Settings.
-- **Board one-pager**: one A4 page with red/amber/green status per area, key measures and top priorities.
-- **Notification rules**: a Windows notification (and `[ALERT]` emails) when Secure Score drops, a Global Admin appears, new high findings show up and more.
-- **Custom checks**: drop your own `.ps1` checks into a folder and they appear alongside the built-in ones. See [checks/](checks/).
-- Fluent design: Mica backdrop on Windows 11, light/dark themes following Windows, your accent colour, smooth animations, skeleton loading.
-- Keyboard shortcuts: `Ctrl+K` search everything, `F5` refresh, `Ctrl+F` search the current table, `Esc` close, `Enter` open a row.
+- **Reports**: board pack, as-built document and weekly summary in Word or PDF, plus HTML, Excel, CSV, Markdown and a stable JSON format for pipelines. **Scheduled**, with email and alerts to Teams, Slack or any webhook.
+- **Snapshot to share**: the whole interface in one web file, with names hidden if you choose.
+- **Hide names** for screenshots and calls. Light, dark, true black and high contrast.
+- **Several tenants** side by side, for MSPs and groups.
+- **The classic 1.x interface** is still there with `-ClassicUI`.
 
 ## Try the demo first
 
@@ -113,11 +105,11 @@ This is the easiest way to run AEV. Microsoft signs it, so there is no SmartScre
 
 ### From GitHub
 
-**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Watch the deep dive](https://youtu.be/Q4u_OuHKCB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV.exe` (or `AEV-<version>.zip`, which also includes the script, docs and sample checks). `SHA256SUMS.txt` lets you check the files haven't been altered.
+**[Download the latest release](https://github.com/cloudwithusamah/AEV/releases/latest)** · [Watch the tour](https://www.youtube.com/watch?v=q52TcU0AYB4) · [Watch the deep dive](https://youtu.be/Q4u_OuHKCB4) · [Product page](https://azureblog.co.uk/aev/) and choose `AEV-<version>.zip`. Unzip the whole folder and run `AEV.exe`: the new interface lives in the `ui` and `lib` folders beside it. `AEV.exe` on its own opens the classic interface. `SHA256SUMS.txt` lets you check the files haven't been altered.
 
 ### Install with PowerShell
 
-**One line (recommended).** Downloads the latest `AEV.exe`, checks it against the release's SHA256 checksum, installs it for your account only (no admin rights) and adds a Start menu shortcut. Run it again at any time to update.
+**One line (recommended).** Downloads the latest release zip, checks it against the release's SHA256 checksum, installs it for your account only (no admin rights) and adds a Start menu shortcut. Run it again at any time to update.
 
 ```powershell
 irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1 | iex
@@ -136,20 +128,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Desktop
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/cloudwithusamah/AEV/main/install.ps1))) -Script -Desktop
 ```
 
-**Just download it.** The latest release always has the same download links:
+**Check a download** against the published checksums:
 
 ```powershell
-# The exe
-Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/AEV.exe -OutFile AEV.exe
-Unblock-File .\AEV.exe
-
-# Or the script, run straight from PowerShell
-Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/AEV.ps1 -OutFile AEV.ps1
-powershell -ExecutionPolicy Bypass -File .\AEV.ps1
-
-# Check a download against the published checksums
 (Invoke-WebRequest https://github.com/cloudwithusamah/AEV/releases/latest/download/SHA256SUMS.txt).Content
-(Get-FileHash .\AEV.exe -Algorithm SHA256).Hash
+Get-FileHash .\AEV-*.zip -Algorithm SHA256
 ```
 
 ### Why does Windows warn me?
@@ -160,7 +143,7 @@ Free code signing for AEV's Windows releases is being set up through [SignPath.i
 
 ## Quick start
 
-1. **Download** `AEV.exe` (or `AEV.ps1`) from the [latest release](https://github.com/cloudwithusamah/AEV/releases/latest).
+1. **Get it** from the [Microsoft Store](https://apps.microsoft.com/detail/9MXNKCJM8B5L), the one-line install, or the zip on the [latest release](https://github.com/cloudwithusamah/AEV/releases/latest).
 2. **Run it.** If the `Microsoft.Graph.Authentication` module isn't installed, AEV offers to install it for your account (no admin rights needed).
 3. **Sign in with Microsoft.** The first sign-in asks for consent to read-only permissions. If you're not an admin, see [Permissions](docs/PERMISSIONS.md).
 
@@ -177,6 +160,7 @@ Free code signing for AEV's Windows releases is being set up through [SignPath.i
 - An account with **Global Reader**, which covers almost everything. Areas your account can't read appear under *Data gaps* and the rest still loads.
 - Some views need specific licences: last sign-in dates and MFA registration need Entra ID P1, risky users needs Entra ID P2, devices need Intune, Defender coverage needs Defender for Endpoint.
 - Optional: the **Az.Accounts** module and Azure Reader for the Azure view (AEV offers to install it). Microsoft Edge for PDF export.
+- The 2.0 interface uses the Microsoft Edge WebView2 runtime, which is part of Windows 11 and comes with Edge on Windows 10.
 
 ## Permissions and privacy
 
@@ -221,7 +205,7 @@ Formats: `Html`, `Pdf` (uses Microsoft Edge), `Xlsx`, `Csv` (one file per table)
 
 ## Settings
 
-Open **Settings** in the app to change the theme, Mica, table density, thresholds, licence currency and prices, break-glass accounts, the local snapshot history, and an optional tenant ID or custom app registration. Command-line parameters override saved settings for that session.
+Open **Settings** to change the look, thresholds, alerts, report branding, break-glass accounts and the ticket link. Command-line parameters override saved settings for that session.
 
 Settings live in `%APPDATA%\AEV`, snapshots in `%LOCALAPPDATA%\AEV\history`. Nothing is uploaded anywhere.
 
@@ -229,12 +213,12 @@ Settings live in `%APPDATA%\AEV`, snapshots in `%LOCALAPPDATA%\AEV\history`. Not
 
 | Keys | Action |
 |---|---|
-| Ctrl+K | Search everything |
-| Ctrl+D | Dashboards |
-| Ctrl+1 to Ctrl+9 | Jump to a page |
-| F11 | TV mode (Esc to exit, arrow keys to switch, Space to pause) |
+| Ctrl+K | Search, or ask a question |
+| Enter | Open the selected row or item |
+| Esc | Close the panel, or leave present mode |
+| Alt+Left | Back |
 | F5 | Refresh |
-| Ctrl+F | Filter the current page |
+| F11 | Present the Executive board |
 
 ## Publishing and releases
 
@@ -248,13 +232,7 @@ See [docs/RELEASING.md](docs/RELEASING.md). Tag `v*` and GitHub Actions builds `
 
 This produces `dist\AEV.exe` with the AEV icon, using [ps2exe](https://github.com/MScholtes/PS2EXE). Pushing a `v*` tag builds the exe and attaches it to a GitHub release automatically. Sign release binaries with a code-signing certificate to avoid SmartScreen and antivirus false positives.
 
-## Roadmap
-
-- [ ] Exchange Online PowerShell checks (external forwarding, mailbox auditing)
-- [ ] Azure in headless reports
-- [ ] Teams policy and meeting settings checks
-- [ ] Custom checks (bring your own rules)
-- [ ] Signed MSIX package and winget
+## Ideas
 
 Ideas and votes welcome in [Issues](https://github.com/cloudwithusamah/AEV/issues).
 

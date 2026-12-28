@@ -705,3 +705,4 @@ pre.code.tall { max-height: 460px; }
 .ver { white-space: nowrap; } :root[data-theme='dark'] .pcard { background: var(--sunk); } :root[data-theme='dark'] .eff { background: var(--panel); }
 :root[data-look='contrast'] :is(.hero, .search, .pins button, .stage, .week, .pcard, .tries button, .askbox) { outline: 1px solid #fff; outline-offset: -1px; }
 @media (max-width: 1180px) { .hero-t p { max-width: 190px; font-size: 13px; } .hero-t .more-x { display: none; } }
+.today-side .btn.wide { flex: none; position: sticky; bottom: 0; box-shadow: 0 -10px 12px var(--panel), 0 16px 0 var(--panel); margin-top: 8px; } .today-side > * { flex-shrink: 0; } .today-side > .sp { flex-shrink: 1; }
