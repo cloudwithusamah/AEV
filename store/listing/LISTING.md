@@ -62,10 +62,12 @@ WHAT YOU GET
 - A health score out of 100 and a plain-English list of what to fix first, with why it matters, how to fix it and a week-by-week plan.
 - A map of how people, roles, policies and apps connect, what one stolen account could reach, and where to cut the route.
 - Security: a world map of sign-ins, unusual sign-ins, who Conditional Access really covers, and who a new policy would affect before you turn it on.
+- Help desk: type a name to see why they can't sign in and what to say, or check whether an account is stolen.
 - People: compare two people, check a leaver, check a new starter, review guests.
 - Devices: Intune compliance, Windows versions and patch levels, Defender coverage.
 - Licences and Azure: what you pay for, what is unused, what you could save and where spend is heading.
 - Apps: a risk ranking, and secrets and certificates about to expire.
+- Security questionnaires answered from your own tenant, ready to edit and save as Word.
 - Deadlines: your own expiry dates, Microsoft's changes and Windows end of support on one page.
 - A time machine: slide back to see what changed and who changed it.
 - Ask in plain words: "guests not seen for 90 days". It is worked out on your PC, with no AI service.
@@ -90,7 +92,7 @@ AEV is free and open source under the MIT licence. It is an independent project 
 ### What's new in this version
 
 ```
-A new AEV. Your estate drawn as a place you can click into, a side panel behind every number, a map of what one stolen account could reach, sign-ins on a world map, policy impact before you turn a policy on, a week-by-week plan, a time machine, questions in plain words, boards, Word reports and a snapshot you can share with names hidden. Still read-only. The 1.x interface is one click away in Settings.
+A new AEV. Your estate drawn as a place you can click into, a side panel behind every number, a map of what one stolen account could reach, sign-ins on a world map, policy impact before you turn a policy on, a help desk page that says why someone can't sign in, a stolen account check, security questionnaires, a week-by-week plan, a time machine, questions in plain words, boards, Word reports and a snapshot you can share with names hidden. Still read-only. The 1.x interface is one click away in Settings.
 ```
 
 ### Product features (one per box)

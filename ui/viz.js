@@ -26,7 +26,7 @@ const Viz = {
         const amber = hs.map((h, k) => [h, k]).sort((p, q) => q[0] - p[0]).slice(a.high, Math.min(a.high + Math.ceil(a.medium / 2), 9)).map(t => t[1]);
         hs.map((h, k) => ({ h, k, bx: k % 3, by: Math.floor(k / 3) })).sort((p, q) => (p.bx + p.by) - (q.bx + q.by)).forEach(t => {
           const x = X + .35 + t.bx * 1.17, y = Y + .35 + t.by * 1.17, w = .95, h = t.h; const r = tall.includes(t.k) ? 'var(--roof-bad)' : amber.includes(t.k) ? 'var(--roof-warn)' : c[0];
-          b += `<polygon points="${[P(x, y + w, 0), P(x + w, y + w, 0), P(x + w, y + w, h), P(x, y + w, h)].join(' ')}" fill="${c[1]}"/><polygon points="${[P(x + w, y, 0), P(x + w, y + w, 0), P(x + w, y + w, h), P(x + w, y, h)].join(' ')}" fill="${c[2]}"/><polygon points="${[P(x, y, h), P(x + w, y, h), P(x + w, y + w, h), P(x, y + w, h)].join(' ')}" fill="${r}"/>`;
+          b += `<polygon points="${[P(x, y + w, 0), P(x + w, y + w, 0), P(x + w, y + w, h), P(x, y + w, h)].join(' ')}" fill="${c[1]}"/><polygon points="${[P(x + w, y, 0), P(x + w, y + w, 0), P(x + w, y + w, h), P(x + w, y, h)].join(' ')}" fill="${c[2]}"/><polygon points="${[P(x, y, h), P(x + w, y, h), P(x + w, y + w, h), P(x, y + w, h)].join(' ')}" fill="${r}"/>${Viz.windows(P, x, y, w, h, i * 9 + t.k)}`;
           roof = Math.min(roof, oy + (x + y) * S - h * u);
         });
       }
@@ -116,6 +116,8 @@ const Viz = {
     groups.forEach(g => { const k = Math.max(g.items.length ? 1 : 0, Math.round(g.items.length / per)); for (let j = 0; j < k; j++, i++) { const it = g.items[Math.min(g.items.length - 1, j * per)]; s += `<circle class="mk" cx="${f1(7 + Math.floor(i / rows) * st)}" cy="${f1(7 + (i % rows) * st)}" r="4.8" fill="${g.c}" data-peek="${esc(per === 1 ? g.one(it) : g.peek)}"><title>${esc(per === 1 ? g.name(it) : g.t)}</title></circle>`; } });
     return `<svg class="dots" viewBox="0 0 ${Math.max(cols, 58) * st} ${rows * st}" preserveAspectRatio="xMinYMid meet" role="img" aria-label="${esc(groups.map(g => g.items.length + ' ' + g.t).join(', '))}">${s}</svg><div class="keys">${groups.map(g => `<button class="key" data-peek="${esc(g.peek)}"><i style="background:${g.c}"></i><b>${num(g.items.length)}</b> ${esc(g.t)}</button>`).join('')}${per > 1 ? `<span class="faint">Each dot is ${per} people</span>` : ''}</div>`;
   },
+  // break a label into at most n lines of about w letters
+  wrap(t, w, n) { const L = ['']; for (const x of String(t).split(' ')) { const c = L[L.length - 1]; if (!c) L[L.length - 1] = x; else if ((c + ' ' + x).length <= w || L.length === n) L[L.length - 1] = c + ' ' + x; else L.push(x); } return L.map(l => clip(l, w)); },
   // ---- Treemap (squarified enough): items {t,v,c,peek,sub}
   treemap(items, W, H) {
     const it = items.filter(i => i.v > 0).sort((a, b) => b.v - a.v); const tot = it.reduce((a, i) => a + i.v, 0); if (!tot) return '<div class="empty">Nothing to show</div>'; let x = 0, y = 0, w = W, h = H, rest = tot, i = 0, s = '';
@@ -123,7 +125,7 @@ const Viz = {
       const hor = w >= h; const side = hor ? h : w; let row = [], sum = 0, best = Infinity;
       while (i + row.length < it.length) { const nx = it[i + row.length]; const ns = sum + nx.v; const thick = ns / rest * (hor ? w : h); const worst = Math.max(...row.concat(nx).map(q => { const len = q.v / ns * side; return Math.max(len / thick, thick / len); })); if (worst > best && row.length) break; best = worst; row.push(nx); sum = ns; }
       const thick = sum / rest * (hor ? w : h); let o = 0;
-      row.forEach(q => { const len = q.v / sum * side; const bx = hor ? x : x + o, by = hor ? y + o : y, bw = hor ? thick : len, bh = hor ? len : thick; o += len; const cw = Math.floor((bw - 18) / 6.8); s += `<g class="tm" data-peek="${esc(q.peek)}"><rect x="${f1(bx + 1.5)}" y="${f1(by + 1.5)}" width="${f1(Math.max(0, bw - 3))}" height="${f1(Math.max(0, bh - 3))}" rx="6" fill="${q.c}"/>${bw > 64 && bh > 26 ? `<text x="${f1(bx + 11)}" y="${f1(by + 21)}">${esc(clip(q.t, cw))}</text>` : ''}${bw > 64 && bh > 46 && q.sub ? `<text class="s" x="${f1(bx + 11)}" y="${f1(by + 38)}">${esc(clip(q.sub, cw))}</text>` : ''}<title>${esc(q.t)}: ${esc(q.sub || num(q.v))}</title></g>`; });
+      row.forEach(q => { const len = q.v / sum * side; const bx = hor ? x : x + o, by = hor ? y + o : y, bw = hor ? thick : len, bh = hor ? len : thick; o += len; const cw = Math.floor((bw - 18) / 6.8); const tl = bw > 64 && bh > 26 ? this.wrap(q.t, cw, Math.min(3, Math.max(1, Math.floor((bh - (q.sub ? 30 : 12)) / 16)))) : []; s += `<g class="tm" data-peek="${esc(q.peek)}"><rect x="${f1(bx + 1.5)}" y="${f1(by + 1.5)}" width="${f1(Math.max(0, bw - 3))}" height="${f1(Math.max(0, bh - 3))}" rx="6" fill="${q.c}"/>${tl.map((t, k) => `<text x="${f1(bx + 11)}" y="${f1(by + 21 + k * 16)}">${esc(t)}</text>`).join('')}${bw > 64 && bh > 30 + tl.length * 16 && q.sub ? `<text class="s" x="${f1(bx + 11)}" y="${f1(by + 22 + tl.length * 16)}">${esc(clip(q.sub, cw))}</text>` : ''}<title>${esc(q.t)}: ${esc(q.sub || num(q.v))}</title></g>`; });
       if (hor) { x += thick; w -= thick; } else { y += thick; h -= thick; } rest -= sum; i += row.length;
     }
     return `<svg class="treemap" viewBox="0 0 ${W} ${H}" role="img" aria-label="Treemap of ${it.length} items">${s}</svg>`;

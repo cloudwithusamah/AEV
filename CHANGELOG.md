@@ -17,6 +17,16 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 - **Boards** (Executive, Security, Cost, Devices or your own, by drag and drop) and a **present mode** for walls and calls (F11).
 - **Ask in plain words**: "guests not seen for 90 days", "people in Finance without MFA". Worked out on your PC with no AI service, and it shows how it read the question. Pin answers to Today.
 - **Time machine**: slide back through saved snapshots to see what was fixed, what is new and who changed what.
+- **Help desk**: type a name and AEV works through what it knows (account, sign-ins, risk, MFA, policies, devices, mailbox, licence and Microsoft's own incidents), says the likely cause, what to tell the person and what to paste into the ticket. The leaver, starter and compare pages live here too.
+- **Is this account stolen?** The evidence for and against, then what to do in order with commands to read and run yourself, and a Word record of what you did.
+- **Emergency accounts**: whether each one is set up safely, and **the climb to passkeys**: where each person is, from no MFA to phishing-resistant.
+- **Brief me**: the morning in a few full-screen cards. The score, what to do first, sign-ins to look at and what is running out.
+- **Replay**: play the sign-ins AEV kept back on the map, hour by hour, and **Sign-in flow**: follow them from country to result.
+- **Tidy up**: guests, devices, licences, disks and more that look finished with, and **Paying twice**: add-ons that someone's main licence already includes.
+- **Security questionnaires**: AEV answers the questions insurers, auditors and clients ask most, shows its evidence, lets you edit each answer and saves it as Word or PDF.
+- **Calendar** view of deadlines, with a file to add them to your own calendar. **Fleet**: every model you look after, how old they are and which give trouble.
+- **Notes**: keep a note on any person, device, app or policy. Notes stay on your PC.
+- **Better tables**: filter, group, sort or hide from any column heading, and select rows to copy, compare, export or turn into PowerShell.
 - **Deadlines**: your own expiry dates, Microsoft's message centre matched to what you have, and Windows end-of-support dates, on one page.
 - **Licence planner and Azure forecast**: try a change and see the saving and what people would lose, and where Azure spend is heading.
 - **App risk ranking** by permissions, secrets, ownership and use.
@@ -48,6 +58,7 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 ### Fixed
 - **Hotpatched devices are no longer counted as behind on updates**. They sit on a lower build number than the standard update for the same month and are just as secure.
 - Windows 11 26H2 and 26H1 are recognised by name.
+- A snapshot taken with Azure or Exchange connected is no longer compared with one taken without them, so the time machine doesn't report changes that never happened.
 - The health score could drop to 0 after Azure was added, because the merge used the old straight-line formula.
 - The latest snapshot, the change list and the Health checks tile now include Azure findings once Azure has been read.
 - App registration audience showed as "Azure ADMy Org"; it now reads Single tenant, Multitenant and so on.

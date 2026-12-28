@@ -905,7 +905,9 @@ $CollectorScript = {
                 $reg = if ($_.id -eq $svcScan.id -or $_.id -eq $tom.id) { $false } elseif ($_.userType -eq 'Guest') { Chance 0.5 } else { -not (Chance 0.05) }
                 $methods = @()
                 if ($reg) { $methods += 'microsoftAuthenticatorPush'; if (Chance 0.4) { $methods += 'windowsHelloForBusiness' }; if (Chance 0.15) { $methods += 'fido2' }; if (Chance 0.3) { $methods += 'mobilePhone' }; if (Chance 0.2) { $methods += 'softwareOneTimePasscode' } }
-                [pscustomobject]@{ userPrincipalName = $_.userPrincipalName; userDisplayName = $_.displayName; userType = $_.userType.ToLower(); isAdmin = $isAdmin; isMfaRegistered = $reg; isMfaCapable = $reg; isPasswordlessCapable = ($methods -contains 'fido2' -or $methods -contains 'windowsHelloForBusiness'); isSsprRegistered = $reg; defaultMfaMethod = $(if ($reg) { 'push' } else { 'none' }); methodsRegistered = $methods }
+                $def = 'push'
+                if ($reg -and -not $isAdmin -and $_.userType -ne 'Guest' -and ($methods -join ',') -eq 'microsoftAuthenticatorPush,mobilePhone' -and "$($_.displayName)".Length % 3 -eq 0) { $methods = @('mobilePhone'); $def = 'mobilePhone' }
+                [pscustomobject]@{ userPrincipalName = $_.userPrincipalName; userDisplayName = $_.displayName; userType = $_.userType.ToLower(); isAdmin = $isAdmin; isMfaRegistered = $reg; isMfaCapable = $reg; isPasswordlessCapable = ($methods -contains 'fido2' -or $methods -contains 'windowsHelloForBusiness'); isSsprRegistered = $reg; defaultMfaMethod = $(if ($reg) { $def } else { 'none' }); methodsRegistered = $methods }
             })
 
         # Conditional Access

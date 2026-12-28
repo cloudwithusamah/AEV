@@ -6,6 +6,7 @@ const Tour = {
     { go: '#/today', at: '.plan-box', t: 'Your estate, as a place', d: 'Each block is an area. A red roof means something there needs you. Click one to look inside.' },
     { go: '#/today', at: '.today-side', t: 'What needs you now', d: 'The score and the most important issues. Click anything to open it.' },
     { go: '#/today', at: '.searchbox-x, #searchBox', t: 'Search, or just ask', d: 'Press Ctrl K and type something like "guests not seen for 90 days".' },
+    { go: '#/help', at: '.page .panel, .page .search', t: 'Someone on the phone?', d: 'Type their name. AEV checks their account, MFA, devices and policies, and tells you the likely cause and what to say.' },
     { go: '#/map', at: '.page .panel', t: 'How it all connects', d: 'See what one person or app can reach, and the routes an attacker could take.' },
     { go: '#/fix/plan', at: '.page .panel', t: 'Turn it into a plan', d: 'Drag issues into weeks and watch where the score ends up.' },
     { go: '#/reports', at: '.page .cols', t: 'Share it', d: 'Word, PDF, or a snapshot with every name hidden. AEV only reads, so nothing here can change your tenant.' }

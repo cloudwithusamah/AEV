@@ -60,19 +60,20 @@ Everything you see opens: click a number, a dot, a bar or a name to see what is 
 | | |
 |---|---|
 | **Today** | Your estate drawn as a place, with a red roof for each high-priority issue. The score, quick wins, what is running out and what changed. Rearrange it to suit you |
-| **Fix list** | 75+ checks, each with why, how, PowerShell, an owner and a due date. Quick wins, a week-by-week plan with a forecast score, and a fix pack to hand over |
+| **Fix list** | 75+ checks, each with why, how, PowerShell, an owner and a due date. Quick wins, a week-by-week plan with a forecast score, a fix pack to hand over, and what to tidy up |
+| **Help desk** | "Why can't they sign in?" Type a name for the likely cause, what to say and what to put in the ticket. **Check whether an account is stolen** and what to do in order. Leavers, starters and comparing two people |
 | **Estate map** | How people, roles, policies, groups and apps connect, what one stolen account could reach, and the routes an attacker could take with the best place to cut each one |
 | **Boards** | Executive, Security, Cost and Devices, or build your own by drag and drop. Present mode for walls and calls |
-| **People** | Everyone, admins ranked by exposure, MFA and passkeys, guests to review, **compare two people**, leaver and starter checks |
-| **Security** | Sign-in map, unusual sign-ins, **who Conditional Access really covers**, **policy impact before you turn it on**, What If, Secure Score and alerts |
+| **People** | Everyone, admins ranked by exposure, MFA and the climb to passkeys, emergency accounts, guests to review |
+| **Security** | Sign-in map with replay, sign-in flow, unusual sign-ins, **who Conditional Access really covers**, **policy impact before you turn it on**, What If, Secure Score and alerts |
 | **Devices** | Compliance, patch level (hotpatch included), Defender coverage, Apple tokens, app installs, Autopilot, Teams Rooms |
 | **Apps** | Risk ranking, expiring secrets and certificates, permissions, dormant apps |
 | **Data and sharing** | Oversharing, Copilot readiness, SPF, DKIM and DMARC, mailboxes, labels, optional Exchange Online |
-| **Licences and cost** | Waste, renewals and a planner that shows the saving and what people would lose |
+| **Licences and cost** | Waste, licences you pay for twice, renewals and a planner that shows the saving and what people would lose |
 | **Azure and servers** (optional) | Cost and forecast, Advisor, exposure, backup, Key Vault, tags and policy, Azure Arc servers and patching |
-| **Deadlines** | Your expiry dates, Microsoft's changes matched to what you have, and Windows end of support |
+| **Deadlines** | Your expiry dates, Microsoft's changes matched to what you have, and Windows end of support, as a list or a calendar |
 | **Time machine** | Slide back to see what was fixed, what is new and who changed which setting |
-| **Frameworks** | CIS, Cyber Essentials, CISA SCuBA and Zero Trust, with an evidence pack. Add your own checks in [checks/](checks/) |
+| **Frameworks** | CIS, Cyber Essentials, CISA SCuBA and Zero Trust, with an evidence pack, and answers to the security questionnaires insurers and clients send. Add your own checks in [checks/](checks/) |
 | **Ask** | "People in Finance without MFA". Worked out on your PC, with no AI service |
 | **Toolbox** | 35 azureblog.co.uk tools, offline, filled in with your tenant where it helps |
 

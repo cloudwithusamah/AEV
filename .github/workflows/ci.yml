@@ -45,6 +45,10 @@ jobs:
         shell: powershell
         run: .\tests\Test-ReadOnly.ps1
 
+      - name: Snapshot history (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\Test-History.ps1
+
       - name: Demo tenant smoke test (headless)
         shell: powershell
         run: .\tests\Test-Demo.ps1 -OutputPath .\out\demo
@@ -89,7 +93,7 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
-          $files = '.\AEV.ps1', '.\build\Build-Exe.ps1', '.\build\New-ReleaseBundle.ps1', '.\tests\Test-Demo.ps1', '.\tests\Test-ReadOnly.ps1', '.\install.ps1'
+          $files = '.\AEV.ps1', '.\build\Build-Exe.ps1', '.\build\New-ReleaseBundle.ps1', '.\tests\Test-Demo.ps1', '.\tests\Test-ReadOnly.ps1', '.\tests\Test-History.ps1', '.\install.ps1'
           $results = @(foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Severity Error })
           foreach ($r in $results) { Write-Host "::error file=$($r.ScriptName),line=$($r.Line)::$($r.RuleName): $($r.Message)" }
           $results | Format-Table ScriptName, Line, RuleName, Message -AutoSize -Wrap
