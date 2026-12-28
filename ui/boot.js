@@ -114,7 +114,7 @@
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (Store.d) Palette.open(); }
     else if (e.key === 'F5') { e.preventDefault(); window._refreshing = true; Host.act({ type: 'refresh' }, 'Refreshing the estate'); }
-    else if (e.key === 'Escape') { if ($('#palette').classList.contains('on') || $('#dialog').classList.contains('on') || $('#notif').classList.contains('on')) closeFloating(); else if (Tour.on) Tour.stop(); else if (Peek.isOpen()) Peek.close(); else if (Focus.on) Focus.drop(); else Present.stop(); }
+    else if (e.key === 'Escape') { if ($('#palette').classList.contains('on') || $('#dialog').classList.contains('on') || $('#notif').classList.contains('on')) closeFloating(); else if (Tour.on) Tour.stop(); else if (Peek.isOpen()) Peek.close(); else if (!Focus.close()) Present.stop(); }
     else if (e.key === 'F11') { e.preventDefault(); if (Store.d) Present.on ? Present.stop() : Present.start('executive'); }
     else if (e.altKey && e.key === 'ArrowLeft') history.back();
   });

@@ -109,7 +109,7 @@ function esc(v) { if (v === null || v === undefined) return ''; return String(v)
 const num = n => (n === null || n === undefined || n === '' || isNaN(n)) ? (n === null || n === undefined ? '' : String(n)) : Number(n).toLocaleString('en-GB');
 const plural = (n, w, p) => `${num(n)} ${n === 1 ? w : (p || w + 's')}`;
 function initials(name) { const p = String(name || '?').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); }
-const PALETTE = ['#0B5CD6', '#0E8C9C', '#6D4BD2', '#B8326E', '#C4741D', '#2B8556', '#3459C0', '#A3442A', '#11727C', '#5C51C6'];
+const PALETTE = ['#0B5CD6', '#0A7583', '#6D4BD2', '#B8326E', '#A35A0C', '#2B8556', '#3459C0', '#A3442A', '#11727C', '#5C51C6'];
 function colourFor(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; }
 function avatar(name, size) { const z = size || 22; return `<span class="avatar" style="width:${z}px;height:${z}px;font-size:${Math.round(z * .42)}px;background:${colourFor(name)}" aria-hidden="true">${esc(initials(name))}</span>`; }
 const SEV = { High: 'red', Medium: 'amber', Low: 'slate', Info: 'grey' };
@@ -193,6 +193,8 @@ const Store = {
     // PowerShell writes a list of one as a bare value, so make the lists lists again
     const cm = d.caModel; if (cm) { const L = v => v === null || v === undefined || v === '' ? [] : Array.isArray(v) ? v : typeof v === 'object' ? Object.values(v).filter(x => typeof x === 'string') : [v]; cm.Policies = [].concat(cm.Policies || []); cm.Users = [].concat(cm.Users || []); cm.Users.forEach(u => { u.Groups = L(u.Groups); u.Roles = L(u.Roles); }); cm.Policies.forEach(p => ['IncUsers', 'ExcUsers', 'IncGroups', 'ExcGroups', 'IncRoles', 'ExcRoles', 'Apps', 'ExcApps', 'Platforms', 'ExcPlatforms', 'ClientApps', 'Locations', 'ExcLocations', 'SignInRisk', 'UserRisk', 'Grant'].forEach(k => { p[k] = L(p[k]); })); }
     wordyAll(d.pages); wordyAll(d.findings); wordyAll(d.overview);
+    // a blank in a column of words is an empty word, so the rest of the interface never trips over it
+    for (const p of d.pages || []) for (const s of p.sections || []) { const R = s.rows = [].concat(s.rows || []).filter(r => r && typeof r === 'object'); const kinds = {}; for (const r of R) for (const k in r) if (!kinds[k] && r[k] !== null && r[k] !== undefined) kinds[k] = typeof r[k]; for (const r of R) for (const k in kinds) if (kinds[k] === 'string' && (r[k] === null || r[k] === undefined)) r[k] = ''; }
     for (const p of d.pages || []) { this.page[p.name] = p; for (const s of p.sections || []) this.sec[s.key] = s; }
     Tracker.load(d);
     this.index();
@@ -296,6 +298,7 @@ function render(keepScroll) {
   Focus.drop(); clearInterval(TM.play); TM.play = null;
   const main = $('#main'); const top = main.scrollTop; const same = lastRoute === r.name + '/' + r.arg; lastRoute = r.name + '/' + r.arg;
   let html; try { html = fn(r.arg); } catch (e) { console.error(e); html = `<div class="empty">This page hit a problem: ${esc(e.message)}</div>`; }
+  if (main.contains(document.activeElement)) document.activeElement.blur();
   main.innerHTML = `<div class="page${same ? '' : ' enter'}">${html}</div>`;
   hydrateIcons(main); bindPage(main); Focus.add(main); Peek.clear();
   main.scrollTop = (keepScroll || same) ? top : 0;
@@ -436,7 +439,7 @@ const Chart = {
     g += `<rect x="${L}" y="${axis - 50}" width="${X(0) - L}" height="50" fill="var(--red-soft)" opacity=".7"/><text x="${L + 4}" y="${axis - 38}">expired</text>`;
     g += `<line x1="${X(0)}" x2="${X(0)}" y1="${axis - 54}" y2="${axis + 4}" stroke="var(--accent)" stroke-width="1.5"/>`;
     const lanes = []; const placed = items.slice().sort((a, b) => a.d - b.d).map(it => { const x = X(it.d); let lane = 0; while (lanes[lane] !== undefined && x - lanes[lane] < 14) lane++; lanes[lane] = x; return Object.assign({ x, lane: Math.min(lane, 3) }, it); });
-    g += placed.map(p => { const y = axis - 10 - p.lane * 12; const c = p.d < 0 ? 'var(--s-bad)' : p.d <= 14 ? 'var(--s-bad)' : p.d <= 30 ? 'var(--s-warn)' : 'var(--slate)'; return `<g class="mk"${p.peek ? ` data-peek="${esc(p.peek)}"` : ''}><title>${esc(p.t)} · ${esc(p.k)} · ${esc(daysText(p.d))}</title><line x1="${p.x}" x2="${p.x}" y1="${y}" y2="${axis}" stroke="${c}" stroke-width="1.2" opacity=".5"/><circle cx="${p.x}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="2"/></g>`; }).join('');
+    g += placed.map(p => { const y = axis - 10 - p.lane * 12; const c = p.d < 0 ? 'var(--s-bad)' : p.d <= 14 ? 'var(--s-bad)' : p.d <= 30 ? 'var(--s-warn)' : 'var(--slate)'; return `<g class="mk"${p.peek ? ` data-peek="${esc(p.peek)}"` : ''}><title>${esc(p.t)}, ${esc(p.k)}, ${esc(daysText(p.d))}</title><line x1="${p.x}" x2="${p.x}" y1="${y}" y2="${axis}" stroke="${c}" stroke-width="1.2" opacity=".5"/><circle cx="${p.x}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="2"/></g>`; }).join('');
     return `<svg class="rw-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${items.length} items expiring over the next ${days} days">${g}</svg>`;
   },
   funnel(steps) {
@@ -446,7 +449,7 @@ const Chart = {
   }
 };
 function kpiStrip(items) {
-  return `<div class="kpis">${items.filter(Boolean).map(k => { const series = k.metric ? Store.metric(k.metric) : []; let delta = ''; if (series.length > 1 && k.showDelta !== false) { const a = +series[series.length - 2].v, b = +series[series.length - 1].v; const d = Math.round((b - a) * 10) / 10; const good = k.lowerIsBetter ? d < 0 : d > 0; delta = (d === 0 ? '<span class="delta flat">No change</span>' : `<span class="delta ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${num(d)}</span>`) + (k.detail ? ' · ' : ''); } const sp = k.peek || (Store.anyTile(k.label) ? 'tile|' + enc(k.label + (k.metric ? '~' + k.metric : '')) : Peek.reg(() => ({ title: String(k.value), icon: 'chart', sub: esc(k.label), body: `<p class="pk-say">${esc(k.detail || '')}</p>` }))); return `<button class="kpi" data-peek="${esc(sp)}"><span class="l"><span class="sd ${k.state || 'na'}"></span>${esc(k.label)}</span><span class="v">${esc(k.value)}</span><span class="d">${delta}${esc(k.detail || '')}</span>${Chart.spark(series, k.sparkColour)}</button>`; }).join('')}</div>`;
+  return `<div class="kpis">${items.filter(Boolean).map(k => { const series = k.metric ? Store.metric(k.metric) : []; let delta = ''; if (series.length > 1 && k.showDelta !== false) { const a = +series[series.length - 2].v, b = +series[series.length - 1].v; const d = Math.round((b - a) * 10) / 10; const good = k.lowerIsBetter ? d < 0 : d > 0; delta = (d === 0 ? '<span class="delta flat">No change</span>' : `<span class="delta ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${num(d)}</span>`) + (k.detail ? ', ' : ''); } const sp = k.peek || (Store.anyTile(k.label) ? 'tile|' + enc(k.label + (k.metric ? '~' + k.metric : '')) : Peek.reg(() => ({ title: String(k.value), icon: 'chart', sub: esc(k.label), body: `<p class="pk-say">${esc(k.detail || '')}</p>` }))); return `<button class="kpi" data-peek="${esc(sp)}"><span class="l"><span class="sd ${k.state || 'na'}"></span>${esc(k.label)}</span><span class="v">${esc(k.value)}</span><span class="d">${delta}${esc(k.detail || '')}</span>${Chart.spark(series, k.sparkColour)}</button>`; }).join('')}</div>`;
 }
 function tidyMoney(v) { return typeof v === 'string' ? v.replace(/^GBP\s?/, '£').replace(/^USD\s?/, '$').replace(/^EUR\s?/, '€').replace(/\bGBP\s?(?=\d)/g, '£') : v; }
 function kpiFromTile(t, extra) { if (!t) return null; return Object.assign({ label: t.title || t.Title, value: tidyMoney(t.value !== undefined ? t.value : t.Value), detail: tidyMoney(t.detail !== undefined ? t.detail : t.Sub), state: ({ good: 'good', warn: 'warn', bad: 'bad', info: 'info', na: 'na' })[t.state || t.State] || 'na' }, extra || {}); }
@@ -455,7 +458,7 @@ function kpiFromTile(t, extra) { if (!t) return null; return Object.assign({ lab
 // Palette (Ctrl+K), notifications and dialogs
 // ---------------------------------------------------------------------------------------------
 const Palette = {
-  open() { closeFloating(); $('#scrim').classList.add('on'); $('#palette').classList.add('on'); const i = $('#palInput'); i.value = ''; this.search(''); setTimeout(() => i.focus(), 10); },
+  open() { closeFloating(); $('#scrim').classList.add('on'); $('#palette').classList.add('on'); const i = $('#palInput'); i.value = ''; this.search(''); i.focus(); setTimeout(() => i.focus(), 10); },
   close() { $('#scrim').classList.remove('on'); $('#palette').classList.remove('on'); },
   items(q) {
     const out = []; const ql = q.toLowerCase().trim();
@@ -464,11 +467,11 @@ const Palette = {
     else {
       for (const n of NAV.flatMap(g => g.items)) if (n.label.toLowerCase().includes(ql)) add('Pages', n.icon, n.label, 'Page', '#/' + n.id);
       let c = 0; for (const u of Store.users.values()) { if (c >= 6) break; if ((u.name + ' ' + u.upn + ' ' + ((u.user && u.user.JobTitle) || '')).toLowerCase().includes(ql)) { add('People', 'user', u.name, u.upn, '#/user/' + encodeURIComponent(u.upn)); c++; } }
-      c = 0; for (const d of Store.devices.values()) { if (c >= 4) break; if ((d.name + ' ' + d.device.User + ' ' + d.device.Model + ' ' + d.device.Serial).toLowerCase().includes(ql)) { add('Devices', 'device', d.name, d.device.Model + ' · ' + d.device.User, '#/device/' + encodeURIComponent(d.name)); c++; } }
+      c = 0; for (const d of Store.devices.values()) { if (c >= 4) break; if ((d.name + ' ' + d.device.User + ' ' + d.device.Model + ' ' + d.device.Serial).toLowerCase().includes(ql)) { add('Devices', 'device', d.name, d.device.Model + ', ' + d.device.User, '#/device/' + encodeURIComponent(d.name)); c++; } }
       c = 0; for (const a of Store.apps.values()) { if (c >= 4) break; if (a.name.toLowerCase().includes(ql)) { add('Apps', 'apps', a.name, a.reg ? 'App registration' : 'Enterprise app', '#/app/' + encodeURIComponent(a.name)); c++; } }
       c = 0; for (const g of Store.groups.values()) { if (c >= 4) break; if (g.name.toLowerCase().includes(ql)) { add('Groups', 'groups', g.name, g.group.Type, '#/group/' + encodeURIComponent(g.name)); c++; } }
       c = 0; for (const p of ((Store.d.caModel && Store.d.caModel.Policies) || [])) { if (c >= 3) break; if (p.Name.toLowerCase().includes(ql)) { add('Conditional Access', 'shield', p.Name, p.State, '#/access/impact/' + enc(p.Name)); c++; } }
-      c = 0; for (const f of Store.findings) { if (c >= 5) break; if ((f.finding + ' ' + f.detail).toLowerCase().includes(ql)) { add('Fix list', 'fix', f.finding, f.severity + ' · ' + f.area, '#/fix/' + f.id); c++; } }
+      c = 0; for (const f of Store.findings) { if (c >= 5) break; if ((f.finding + ' ' + f.detail).toLowerCase().includes(ql)) { add('Fix list', 'fix', f.finding, f.severity + ', ' + f.area, '#/fix/' + f.id); c++; } }
       c = 0; for (const t of TOOLS) { if (c >= 4) break; if ((t.name + ' ' + t.desc + ' ' + t.slug).toLowerCase().includes(ql)) { add('Toolbox', 'tools', t.name, t.desc, '#/tool/' + t.slug); c++; } }
     }
     if (ql && ql.split(' ').length > 1) { const r = ask(q); if (r && r.conds.length) out.unshift({ grp: 'Answer', ic: 'search', label: r.title, sub: 'Read as: ' + [r.set.nouns || r.set.noun + 's'].concat(r.conds).join(', '), hash: '#/ask/' + enc(q.trim()) }); else if (ql.length > 6) out.push({ grp: 'Ask', ic: 'search', label: `Ask "${q.trim()}"`, sub: 'Works it out from the tenant', hash: '#/ask/' + enc(q.trim()) }); }

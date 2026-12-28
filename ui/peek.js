@@ -63,7 +63,7 @@ function specFromHash(h) {
   return null;
 }
 // Things that open but aren't buttons need to be reachable by keyboard
-function reachable(root) { $$('[data-peek]:not(button):not(a):not([tabindex])', root).forEach(el => { el.setAttribute('tabindex', '0'); if (!el.getAttribute('role') && !/^(TR|LI|DD)$/.test(el.tagName)) el.setAttribute('role', 'button'); }); }
+function reachable(root) { $$('svg[role=img]', root).forEach(s => { if ($('[data-peek]', s)) s.setAttribute('role', 'group'); }); $$('svg [data-peek]', root).forEach(e => { if (!e.getAttribute('aria-label')) { const t = $('title', e) || $('text', e); e.setAttribute('aria-label', t && t.textContent || 'Open'); } }); $$('[data-peek]:not(button):not(a):not([tabindex])', root).forEach(el => { el.setAttribute('tabindex', '0'); if (!el.getAttribute('role') && !el.dataset.pf && !/^(TR|LI|DD)$/.test(el.tagName)) el.setAttribute('role', 'button'); }); }
 
 // ---------------------------------------------------------------------------------------------
 // Building blocks for views
@@ -104,13 +104,13 @@ function entityFor(field, v) {
 function facts(row, key, opt) {
   opt = opt || {}; const cols = (opt.cols || Object.keys(row)).filter(c => !c.startsWith('_') && row[c] !== null && row[c] !== undefined && row[c] !== '' && !(Array.isArray(row[c]) && !row[c].length));
   const all = key ? Store.rows(key) : [];
-  return `<dl class="facts">${cols.map(c => {
+  return `<div class="facts">${cols.map(c => {
     const v = row[c]; const txt = Array.isArray(v) ? (typeof v[0] === 'object' ? plural(v.length, 'item') : v.join(', ')) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : /T\d\d:\d\d/.test(String(v)) ? fmtWhen(v) : typeof v === 'number' ? num(v) : String(v);
     const label = (opt.labels && opt.labels[c]) || (c === 'DaysLeft' ? 'Days left' : words(c)); const ent = entityFor(c, v);
     let spec = ent;
     if (!spec) { const same = all.filter(r => r[c] === v); spec = Peek.reg(() => fieldView(label, c, v, txt, key, same, all)); }
-    return `<button class="fact" data-peek="${esc(spec)}"><dt>${esc(label)}</dt><dd>${ent && ent.startsWith('user|') ? avatar(txt, 18) + ' ' : ''}${esc(txt)}</dd>${icon('chev', 13)}</button>`;
-  }).join('')}</dl>`;
+    return `<button class="fact" data-peek="${esc(spec)}"><span class="dt">${esc(label)}</span><span class="dd">${ent && ent.startsWith('user|') ? avatar(txt, 18) + ' ' : ''}${esc(txt)}</span>${icon('chev', 13)}</button>`;
+  }).join('')}</div>`;
 }
 const FIELD_HELP = {
   DaysSinceSignIn: 'Days since the last successful sign-in Microsoft recorded. Entra ID keeps this date for good, not just the last 30 days.', DaysLeft: 'Days until this expires. Below zero means it already has.', Compliance: 'What Intune last reported for this device. Conditional Access uses the same answer.',

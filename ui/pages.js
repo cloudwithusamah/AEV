@@ -122,7 +122,7 @@ function findingCard(f) {
     <div class="fb">
       ${findingRows(f).rows.length ? `<button class="btn sm who-b" data-peek="finding|${f.id}">${icon('eye', 14)} See the ${plural(findingRows(f).rows.length, 'item')} behind this</button>` : ''}
       <div class="fb-grid"><div><h5>Why it matters</h5><p>${esc(f.why || 'See the guidance link for background.')}</p></div><div><h5>How to fix it</h5><p>${esc(f.how || 'Follow the guidance link.')}</p></div></div>
-      ${f.powershell ? `<pre class="code" aria-label="PowerShell">${codeHtml(f.powershell)}</pre>` : ''}
+      ${f.powershell ? `<pre tabindex="0" class="code" aria-label="PowerShell">${codeHtml(f.powershell)}</pre>` : ''}
       ${r ? `<div class="accepted-note">${icon('flag', 14)} Risk accepted by ${esc(r.By || 'you')} on ${esc(shortDate(r.On))}${r.Until ? `, review by ${esc(shortDate(r.Until))}` : ''}. Reason: ${esc(r.Reason)}</div>` : ''}
       <div class="track-row"><div><label class="lbl" for="o-${f.id}">Owner</label><input class="field" id="o-${f.id}" list="ownerList" data-tk="Owner" value="${esc(a.Owner || '')}" placeholder="Who is fixing it"></div>
         <div><label class="lbl" for="d-${f.id}">Due</label><input class="field" id="d-${f.id}" type="date" data-tk="Due" value="${esc(a.Due || '')}"></div>
