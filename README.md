@@ -94,7 +94,7 @@ No tenant handy, or want to see AEV before you consent to anything? Click **Expl
 .\AEV.ps1 -Demo
 ```
 
-The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with realistic sample data in every view: users and guests, licences with waste, Conditional Access gaps, Secure Score history, Intune devices, risky app consents, service incidents, plus an Azure estate with 64 Arc servers. Change tracking and trends are pre-populated. No sign-in, no Graph module and no network calls are needed, and nothing is written to disk. `-Demo` also works with `-Report`, so you can see what the HTML, PDF and Excel reports look like.
+The demo opens AEV on *Harbourline Group*, a fictional 420-person firm with realistic sample data in every view: users and guests, licences with waste, Conditional Access gaps, Secure Score history, Intune devices, risky app consents, service incidents, plus an Azure estate with 64 Arc servers. Change tracking and trends are pre-populated. No sign-in, no Graph module and no network calls are needed. Only the choices you make while you look around, such as notes and boards, are kept on your PC. `-Demo` also works with `-Report`, so you can see what the HTML, PDF and Excel reports look like.
 
 ## Download
 
