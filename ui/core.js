@@ -8,7 +8,7 @@ function wordy(s) {
   if (typeof s !== 'string' || !/\((s|es|ies)\)/.test(s)) return s; let one = false; s = s.replace(/\b(Microsoft|Office) 365\b/g, '$1 \u0001');
   s = s.replace(/(^|[^\d.,:%/])((\d[\d,]*)(?:(?![.;:]\s)[^\d(]){0,60}?)([A-Za-z]+)\((s|es|ies)\)/g, (m, p, mid, n1, w, suf, at) => { const o = n1 === '1'; if (!at || at < 2) one = o; return p + mid + (o ? w : suf === 'ies' ? w.replace(/y$/, 'ies') : w + suf); });
   s = s.replace(/([A-Za-z]+)\((s|es|ies)\)/g, (m, w, suf) => one ? w : suf === 'ies' ? w.replace(/y$/, 'ies') : w + suf);
-  if (one) s = s.replace(/^(1 .*?) (are|were|have|hold|expose|expire|forward|run|report|bypass|look|end|activate|need|renew|do)( or (renew|expire))?\b(?!-)/, (m, a, v, o, v2) => `${a} ${VERB1[v]}${o ? ` or ${VERB1[v2]}` : ''}`).replace(/ they /, ' it ');
+  if (one) s = s.replace(/^(1 [^;]*?) (are|were|have|hold|expose|expire|forward|run|report|bypass|look|end|activate|need|renew|do)( or (renew|expire))?\b(?!-)/, (m, a, v, o, v2) => `${a} ${VERB1[v]}${o ? ` or ${VERB1[v2]}` : ''}`).replace(/ they /, ' it ');
   return s.replace(/\u0001/g, '365');
 }
 function wordyAll(o) { if (Array.isArray(o)) { for (let i = 0; i < o.length; i++) { const v = o[i]; if (typeof v === 'string') { if (v.includes('(s)') || v.includes('es)')) o[i] = wordy(v); } else if (v && typeof v === 'object') wordyAll(v); } } else for (const k in o) { if (k === 'key' || k === 'Sets') continue; const v = o[k]; if (typeof v === 'string') { if (v.includes('(s)') || v.includes('es)')) o[k] = wordy(v); } else if (v && typeof v === 'object') wordyAll(v); } }
@@ -96,7 +96,7 @@ Object.assign(ICONS, {
   compare: '<rect x="4" y="4.5" width="6.5" height="15" rx="1.5"/><rect x="13.5" y="4.5" width="6.5" height="15" rx="1.5"/><path d="M6 9h2.5M15.5 9H18M15.5 12.5H18"/>',
   net: '<circle cx="12" cy="12" r="2.6"/><circle cx="5" cy="5.5" r="1.8"/><circle cx="19" cy="6" r="1.8"/><circle cx="5.5" cy="18.5" r="1.8"/><circle cx="18.5" cy="18.5" r="1.8"/><path d="m10 10.2-3.6-3.4M14 10.3l3.6-3M10.2 13.9 6.9 17.2M13.9 13.9l3.3 3.3"/>',
   grow: '<path d="M14 4.5h5.5V10M10 19.5H4.5V14M19 5l-6 6M5 19l6-6"/>', shrink: '<path d="M19.5 10H14V4.5M4.5 14H10v5.5M14 10l5.5-5.5M10 14l-5.5 5.5"/>',
-  minus: '<path d="M5 12h14"/>', pause: '<path d="M9 6v12M15 6v12"/>', chart: '<path d="M4.5 4.5v15h15"/><path d="m8 14.5 3.5-4 3 2.5 4.5-6"/>', columns: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14M14.5 5v14"/>',
+  minus: '<path d="M5 12h14"/>', up: '<path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/>', down: '<path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/>', note: '<path d="M5 4.5h14v9.5L14 19.5H5z"/><path d="M14 19.5V14h5M8.5 9h7M8.5 12.5h3.5"/>', help: '<path d="M4.5 13v-1.5a7.5 7.5 0 0 1 15 0V13"/><rect x="3.5" y="12.5" width="4" height="6" rx="1.6"/><rect x="16.5" y="12.5" width="4" height="6" rx="1.6"/><path d="M18.5 18.5c0 1.5-1.8 2.3-4.5 2.3"/>', broom: '<path d="m13.5 10.5 6-6.5"/><path d="M11 8.5l4.5 4.2-3 6.8c-3.4.3-6.6-.9-9-3.4 3.300-.6 5.400-2.700 7.500-7.600Z"/><path d="M7.500 18.300l1.700-2.600M10.500 19.300l1-2.800"/>', quiz: '<rect x="4.500" y="3.500" width="15" height="17" rx="2"/><path d="M10 9.300a2.100 2.100 0 1 1 2.900 1.900c-.6.300-.9.700-.9 1.400M12 15.800v.1"/>', pause: '<path d="M9 6v12M15 6v12"/>', chart: '<path d="M4.5 4.5v15h15"/><path d="m8 14.5 3.5-4 3 2.5 4.5-6"/>', columns: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14M14.5 5v14"/>',
   ticket: '<path d="M4 8.5V6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2.5a2.5 2.5 0 0 0 0 5V16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2.5a2.5 2.5 0 0 0 0-5Z"/>'
 });
 
@@ -118,14 +118,37 @@ function sevTag(s) { return `<span class="tag t-${SEV[s] || 'grey'}">${esc(s)}</
 function statusKind(v) {
   const t = String(v == null ? '' : v).toLowerCase();
   if (/^(ok|pass|passed|good|ready|enabled|compliant|healthy|yes|on|connected|active|true|success|valid|registered|applies|service operational|fixed|done|in use)$/.test(t)) return 'good';
-  if (/^(fail|failed|expired|blocker|high|noncompliant|non-compliant|suspended|critical|no|false|error|missing|off|disconnected|not registered|service degradation|service interruption|at risk|blocked|lockedout|not escrowed|not set up)$/.test(t) || t.startsWith('expired')) return 'bad';
-  if (/^(review|expiring|weak|needs work|medium|partial|warning|grace|report-only|investigating|in grace|soft fail|soft|restoring|eligible|in progress)/.test(t) || t.includes('warning')) return 'warn';
+  if (/^(fail|failed|expired|blocker|high|noncompliant|non-compliant|suspended|critical|no|false|error|missing|off|disconnected|offline|unhealthy|not registered|service degradation|service interruption|at risk|blocked|lockedout|not escrowed|not set up)$/.test(t) || t.startsWith('expired')) return 'bad';
+  if (/^(review|expiring|weak|needs work|medium|partial|warning|grace|report-only|investigating|in grace|soft fail|soft|restoring|eligible|in progress|non urgent|nonurgent|out of sync)/.test(t) || t.includes('warning')) return 'warn';
   return 'na';
 }
 function statusDot(v, label) { const k = statusKind(v); return `<span class="st ${k}"><i></i>${esc(label !== undefined ? label : v)}</span>`; }
 function daysText(d) { if (d === null || d === undefined || d === '') return ''; if (d < -1) return `${-d} days ago`; if (d === -1) return 'yesterday'; if (d === 0) return 'today'; if (d === 1) return 'tomorrow'; return `in ${d} days`; }
 function relDays(days) { if (days === null || days === undefined || days === '') return 'never'; if (days <= 0) return 'today'; if (days === 1) return 'yesterday'; if (days < 45) return `${days} days ago`; if (days < 400) return `${Math.round(days / 30)} months ago`; return `${(days / 365).toFixed(1)} years ago`; }
 function shortDate(iso) { if (!iso) return ''; const d = new Date(String(iso).replace(' ', 'T')); if (isNaN(d)) return String(iso); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+// Engine values as people say them: InProgress, windowsHelloForBusiness, 2026-12-28 11:19
+const SAY = { InProgress: 'In progress', NotStarted: 'Not started', windowsHelloForBusiness: 'Windows Hello', fido2: 'passkey', Fido2: 'Passkey (FIDO2)', x509CertificateMultiFactor: 'certificate', x509CertificateSingleFactor: 'certificate (one factor)', deviceBasedPush: 'phone sign-in', temporaryAccessPassOneTime: 'Temporary Access Pass (one use)', temporaryAccessPassMultiUse: 'Temporary Access Pass', microsoftAuthenticatorPush: 'Authenticator prompt', softwareOath: 'app code', hardwareOath: 'hardware token', sms: 'text', voice: 'call', federatedMultiFactor: 'federated MFA', federatedSingleFactor: 'federated sign-in', DoNotEnforce: 'Not enforced', OfficeCommunicationsOnline: 'Teams', 'Os': 'OS', Saml: 'SAML', 'None / OIDC': 'OpenID Connect or none', ExternalUserAndGuestSharing: 'Anyone', InGuestPatch: 'Updates in the server', 'Win32 Lob': 'Win32 app', 'Microsoft Authenticator Push': 'Authenticator prompt', 'Windows Hello For Business': 'Windows Hello', 'Software One Time Passcode': 'App code', 'Mobile Phone': 'Text or call', 'Alternate Mobile Phone': 'Text or call to a second number', 'Office Phone': 'Call to an office phone', 'Hardware One Time Passcode': 'Hardware token', Push: 'Authenticator prompt', Sms: 'Text', uksouth: 'UK South', ukwest: 'UK West', westeurope: 'West Europe', northeurope: 'North Europe', eastus: 'East US', eastus2: 'East US 2', southeastasia: 'Southeast Asia', uaenorth: 'UAE North' };
+function sayValue(v, c) {
+  if (typeof v !== 'string' || !v) return v; if (SAY[v]) return SAY[v];
+  if (c === 'Allows') return v.split(';').map(x => x.trim().split(',').map(y => SAY[y.trim()] || y.trim()).join(' + ')).join('; ');
+  if (c === 'Methods') return v.split(/[;,] /).map(x => SAY[x] || x.replace(/^Microsoft /, '')).join(', ');
+  if (/^(Type|ResourceType)$/.test(c) && /^microsoft\.[a-z.]+\//i.test(v)) return azType(v);
+  if (/^(Category|Status|State|Activity|SsoMode|Services|Enforcement|RiskDetail)$/.test(c) && /^[A-Z][a-z]+([A-Z][a-z]+)+$/.test(v)) return v.replace(/([a-z])([A-Z])/g, (m, a, b) => a + ' ' + b.toLowerCase());
+  if (c === 'Category' && / For | Or /.test(v)) return v.replace(/ [A-Z]/g, m => m.toLowerCase());
+  if (c === 'Scope' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(v)) { const x = Store.rows('AzSubscriptions').find(r => r.SubscriptionId === v); return x ? x.Subscription : v; }
+  if (c === 'TopTypes') return v.replace(/\b(virtualmachines|vaults|machines|databases|sites|networksecuritygroups|storageaccounts|disks|publicipaddresses|networkinterfaces|virtualnetworks)\b/g, m => azType('x/' + m).toLowerCase().replace(/arc|sql|nsg/g, q => q.toUpperCase().replace('ARC', 'Arc')));
+  return v;
+}
+const AZ_TYPES = { disks: 'Disks', networkinterfaces: 'Network interfaces', 'hybridcompute/machines': 'Arc servers', machines: 'Arc servers', virtualmachines: 'Virtual machines', storageaccounts: 'Storage accounts', networksecuritygroups: 'Network security groups', vaults: 'Vaults', 'keyvault/vaults': 'Key vaults', 'recoveryservices/vaults': 'Backup vaults', publicipaddresses: 'Public IP addresses', sites: 'Web apps', databases: 'SQL databases', virtualnetworks: 'Virtual networks', serverfarms: 'App Service plans', workspaces: 'Log Analytics workspaces', servers: 'SQL servers', snapshots: 'Disk snapshots', loadbalancers: 'Load balancers', virtualnetworkgateways: 'VPN gateways', automationaccounts: 'Automation accounts', userassignedidentities: 'Managed identities' };
+function azType(v) { const k = String(v).toLowerCase().replace(/^microsoft\./, ''); return AZ_TYPES[k] || AZ_TYPES[k.split('/').pop()] || sentence(k.split('/').pop()); }
+const sentence = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+// A date the way you'd say it. The exact one is in the tooltip and the panel.
+const DATE_RX = /^\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?)?$/;
+function nearDate(v) {
+  const s = String(v); const d = new Date(s.length > 10 ? s.replace(' ', 'T') : s + 'T12:00'); if (isNaN(d)) return s; const now = new Date(); const days = Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5); const t = s.length > 10 ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  if (days === 0) return t ? 'Today ' + t : 'Today'; if (days === 1) return t ? 'Yesterday ' + t : 'Yesterday'; if (days === -1) return 'Tomorrow'; if (days > 1 && days < 7) return d.toLocaleDateString('en-GB', { weekday: 'short' }) + (t ? ' ' + t : ''); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() && Math.abs(days) < 200 ? undefined : 'numeric' });
+}
+function longDate(v) { const s = String(v); const d = new Date(s.length > 10 ? s.replace(' ', 'T') : s + 'T12:00'); return isNaN(d) ? s : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + (s.length > 10 ? ' at ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''); }
 function toast(t, err) { $$('.toast').forEach(x => x.remove()); const el = document.createElement('div'); el.className = 'toast' + (err ? ' err' : ''); el.setAttribute('role', 'status'); el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), err ? 6000 : 2800); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function healthCurve(h, m, l, k) { return Math.round(100 / (1 + ((10 * h) + (3 * m) + l) / (k || 200))); }
@@ -192,6 +215,8 @@ const Store = {
     this.d = d; this.sec = {}; this.page = {}; this._unusual = this._cov = this._roles = this._names = null; Lookup.clear(); Demo._g = null; Privacy.set = null;
     // PowerShell writes a list of one as a bare value, so make the lists lists again
     const cm = d.caModel; if (cm) { const L = v => v === null || v === undefined || v === '' ? [] : Array.isArray(v) ? v : typeof v === 'object' ? Object.values(v).filter(x => typeof x === 'string') : [v]; cm.Policies = [].concat(cm.Policies || []); cm.Users = [].concat(cm.Users || []); cm.Users.forEach(u => { u.Groups = L(u.Groups); u.Roles = L(u.Roles); }); cm.Policies.forEach(p => ['IncUsers', 'ExcUsers', 'IncGroups', 'ExcGroups', 'IncRoles', 'ExcRoles', 'Apps', 'ExcApps', 'Platforms', 'ExcPlatforms', 'ClientApps', 'Locations', 'ExcLocations', 'SignInRisk', 'UserRisk', 'Grant'].forEach(k => { p[k] = L(p[k]); })); }
+    // A snapshot taken before Azure or Exchange was connected scored fewer things, so its score isn't comparable. Leave it out of the trend.
+    const H = d.history = [].concat(d.history || []); if (H.length > 1) { const x = H[H.length - 1].Extras || ''; H.slice(0, -1).forEach(h => { if (h.Extras !== undefined && h.Extras !== null && h.Extras !== x && h.Metrics) { const same = !x && h.Core; ['HealthScore', 'HighFindings', 'MediumFindings', 'PriorityFindings'].forEach(k => { h.Metrics[k] = same ? h.Core[k] : null; }); } }); }
     wordyAll(d.pages); wordyAll(d.findings); wordyAll(d.overview);
     // a blank in a column of words is an empty word, so the rest of the interface never trips over it
     for (const p of d.pages || []) for (const s of p.sections || []) { const R = s.rows = [].concat(s.rows || []).filter(r => r && typeof r === 'object'); const kinds = {}; for (const r of R) for (const k in r) if (!kinds[k] && r[k] !== null && r[k] !== undefined) kinds[k] = typeof r[k]; for (const r of R) for (const k in kinds) if (kinds[k] === 'string' && (r[k] === null || r[k] === undefined)) r[k] = ''; }
@@ -206,6 +231,9 @@ const Store = {
   tile(page, title) { const p = this.page[page]; return p ? (p.tiles || []).find(t => t.title === title) || null : null; },
   overview(title) { return (this.d.overview || []).find(t => t.title === title) || null; },
   metric(key) { return (this.d.history || []).map(h => ({ date: h.Date, v: h.Metrics ? h.Metrics[key] : null })).filter(p => p.v !== null && p.v !== undefined && !isNaN(+p.v)); },
+  // What each area looked like in snapshot h: { high, medium, low, score }, or null when it wasn't kept
+  areaThen(a, h) { const L = h && h.Sets && [].concat(h.Sets.Areas || []); if (!L || !L.length) return null; const r = { high: 0, medium: 0, low: 0, seen: false }; for (const x of L) { const q = String(x).split('|'); if (a.areas.includes(q[0])) { r.high += +q[1]; r.medium += +q[2]; r.low += +q[3]; r.seen = true; } } const ex = h.Extras; if (a.id === 'azure' && ex !== undefined && !/Azure/.test(ex)) return null; r.score = healthCurve(r.high, r.medium, r.low, 40); return r; },
+  areaSeries(a) { const H = this.d.history || []; const out = H.slice(0, -1).map(h => ({ date: h.Date, v: (this.areaThen(a, h) || {}).score })).filter(p => p.v !== undefined && p.v !== null); if (H.length) out.push({ date: H[H.length - 1].Date, v: this.area(a).score }); return out; },
   azure() { const p = this.page.Azure; return !!(p && (p.sections || []).length); },
   index() {
     const lc = v => String(v || '').toLowerCase();
@@ -324,18 +352,20 @@ const Table = {
     opt = opt || {};
     const id = 't' + (++this.seq); if (this.seq % 200 === 0) Object.keys(this.defs).forEach(k => { if (+k.slice(1) < this.seq - 600 && !$(`[data-tbl="${k}"]`)) delete this.defs[k]; });
     const all = [...new Set(rows.slice(0, 50).flatMap(r => Object.keys(r)))].filter(c => !c.startsWith('_')); const base = (opt.cols || all).filter(c => all.includes(c) || !rows.length); const saved = opt.name && opt.tools !== false ? State.get('cols:' + opt.name, null) : null; const cols = saved && saved.length ? saved.filter(c => all.includes(c)) : base;
-    this.defs[id] = { rows, cols: cols.length ? cols : base, all, base, opt, sort: opt.sort || null, dir: opt.dir || 1, q: '', chip: null, limit: opt.limit || 80 };
+    this.defs[id] = { rows, cols: cols.length ? cols : base, all, base, opt, sort: opt.sort || null, dir: opt.dir || 1, q: '', chip: null, limit: opt.limit || 80, only: {}, group: null, shut: new Set(), sel: new Set(), pick: !!opt.name && opt.tools !== false && opt.pick !== false };
     const chips = opt.chips ? opt.chips.map((c, i) => `<button class="chip" data-chip="${i}" data-for="${id}">${esc(c.label)} <span class="c">${rows.filter(c.test).length}</span></button>`).join('') : '';
-    const tools = opt.tools === false ? '' : `<div class="tt"><label class="filter">${icon('search', 15)}<input data-filter="${id}" placeholder="${esc(opt.placeholder || 'Filter')}" aria-label="Filter this table"></label>${chips}<span class="count" data-count="${id}"></span>${opt.name && all.length > 3 ? `<button class="btn sm ghost" data-colp="${id}" title="Choose columns">${icon('columns', 15)} Columns</button>` : ''}<button class="btn sm ghost" data-csv="${id}" title="Save as CSV">${icon('export', 15)} CSV</button></div>`;
-    return `<div class="panel">${tools}<div class="tbl-wrap" style="${opt.maxh === 0 ? 'max-height:none' : opt.maxh ? 'max-height:' + opt.maxh + 'px' : ''}"><table class="t" data-tbl="${id}"><thead></thead><tbody></tbody></table></div><div class="tfoot" data-more="${id}" hidden></div></div>`;
+    const tools = opt.tools === false ? '' : `<div class="tt"><label class="filter">${icon('search', 15)}<input data-filter="${id}" placeholder="${esc(opt.placeholder || 'Filter')}" aria-label="Filter this table"></label>${chips}<span class="count" data-count="${id}"></span>${opt.name && all.length > 3 ? `<button class="btn sm ghost" data-colp="${id}" title="Choose columns">${icon('columns', 15)} Columns</button>` : ''}<button class="btn sm ghost" data-csv="${id}" title="Save as CSV">${icon('export', 15)} CSV</button></div><div class="tfil" data-fil="${id}" hidden></div>`;
+    return `<div class="panel tpanel">${tools}<div class="tbl-wrap" style="${opt.maxh === 0 ? 'max-height:none' : opt.maxh ? 'max-height:' + opt.maxh + 'px' : ''}"><table class="t" data-tbl="${id}"><thead></thead><tbody></tbody></table></div><div class="tfoot" data-more="${id}" hidden></div></div>`;
   },
   view(def) {
     let r = def.rows;
     if (def.chip !== null && def.opt.chips) r = r.filter(def.opt.chips[def.chip].test);
+    for (const c in def.only) { const want = def.only[c]; r = r.filter(x => want.has(this.key(x[c]))); }
     if (def.q) { const q = def.q.toLowerCase(); r = r.filter(x => def.cols.some(c => String(x[c] == null ? '' : x[c]).toLowerCase().includes(q))); }
     if (def.sort) { const c = def.sort, d = def.dir; r = r.slice().sort((a, b) => { const x = a[c], y = b[c]; if (x === y) return 0; if (x === null || x === undefined || x === '') return 1; if (y === null || y === undefined || y === '') return -1; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })) * d; }); }
     return r;
   },
+  key: v => v === null || v === undefined || v === '' ? '' : Array.isArray(v) ? v.join(', ') : String(v),
   isPerson: c => /^(User|UPN|Admin|Owner|Principal|InvitedBy|Inviter|Name|Account|Mailbox)$/.test(c),
   cell(def, row, c) {
     const v = row[c]; const f = def.opt.fmt && def.opt.fmt[c];
@@ -343,29 +373,64 @@ const Table = {
     if (v === null || v === undefined || v === '') return '<span class="faint">-</span>';
     if (typeof v === 'boolean') return v ? 'Yes' : '<span class="faint">No</span>';
     if (c === 'Severity' || c === 'Risk' && /^(High|Medium|Low)$/.test(v)) return sevTag(v);
-    if (/^(Status|Result|Compliance|State|Health|Impact|Onboarding|Sensor|Exposure|Signal|DKIM|SPF|DMARC|Encrypted)$/.test(c) && typeof v === 'string') return statusDot(v);
+    if (/^(Status|Result|Compliance|State|Health|Impact|Onboarding|Sensor|Exposure|Signal|DKIM|SPF|DMARC|Encrypted)$/.test(c) && typeof v === 'string') return statusDot(v, sayValue(v, c));
     if (/Percent$|Pct$/.test(c) && typeof v === 'number') return `<span class="mini-bar"><span class="b"><i style="width:${Math.min(100, v)}%"></i></span>${v}%</span>`;
     if (/^DaysLeft$/.test(c) && typeof v === 'number') return `<span class="tag t-${v < 0 ? 'red' : v <= 14 ? 'red' : v <= 30 ? 'amber' : 'grey'}">${v < 0 ? 'expired' : v + ' days'}</span>`;
     if (typeof v === 'number') return num(v);
-    if (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) return esc(fmtWhen(v));
+    if (typeof v === 'string' && DATE_RX.test(v)) return `<span title="${esc(longDate(v))}">${esc(nearDate(v))}</span>`;
     if (/^(User|Admin|InvitedBy|Inviter|Who|By|Delegate)$/.test(c) && Store.users.has(String(v).toLowerCase()) && !def.opt.plain) { const u = Store.users.get(String(v).toLowerCase()); return `<span class="who" data-peek="user|${enc(u.upn)}">${avatar(u.name, 24)}${esc(c === 'UPN' ? v : u.name)}</span>`; }
-    if (Array.isArray(v)) return esc(v.join(', '));
+    if (Array.isArray(v)) return esc(v.map(x => sayValue(x, c)).join(', '));
     if ((c === 'Name' || c === 'Admin' || c === 'Principal' || c === 'Owner') && !def.opt.noAvatar && /^[A-Z][a-z]+ [A-Z]/.test(v)) return `<span class="who">${avatar(v, 28)}${esc(v)}</span>`;
-    return esc(v);
+    return esc(sayValue(v, c));
   },
   draw(t) {
     const id = t.dataset.tbl, def = this.defs[id]; if (!def) return;
     const rows = this.view(def); if (!def._ix) def._ix = new Map(def.rows.map((r, i) => [r, i]));
     const label = c => (def.opt.labels && def.opt.labels[c]) || (c === 'DaysLeft' ? 'Expires' : words(c));
     const isNumCol = c => rows.slice(0, 20).some(r => typeof r[c] === 'number') && !/Percent$|Pct$|DaysLeft/.test(c);
-    t.tHead.innerHTML = '<tr>' + def.cols.map(c => `<th scope="col" class="${isNumCol(c) ? 'r' : ''}" data-col="${esc(c)}" aria-sort="${def.sort === c ? (def.dir > 0 ? 'ascending' : 'descending') : 'none'}">${esc(label(c))}${def.sort === c ? `<span class="s">${def.dir > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('') + '</tr>';
+    const canMenu = def.rows.length > 3 && def.opt.tools !== false;
+    t.tHead.innerHTML = '<tr>' + (def.pick ? `<th class="ck"><input type="checkbox" data-all aria-label="Select every row shown"${def.sel.size && rows.every(r => def.sel.has(r)) ? ' checked' : ''}></th>` : '') + def.cols.map(c => `<th scope="col" class="${isNumCol(c) ? 'r' : ''}${def.only[c] ? ' filtered' : ''}" data-col="${esc(c)}" aria-sort="${def.sort === c ? (def.dir > 0 ? 'ascending' : 'descending') : 'none'}">${esc(label(c))}${def.sort === c ? `<span class="s">${def.dir > 0 ? '▲' : '▼'}</span>` : ''}${canMenu ? `<button class="thm" data-hm="${esc(c)}" aria-label="What is in ${esc(label(c))}" title="What is in this column">${icon('filter', 13)}</button>` : ''}</th>`).join('') + '</tr>';
     const shown = rows.slice(0, def.limit);
-    t.tBodies[0].innerHTML = shown.length ? shown.map(r => `<tr class="go" data-i="${def._ix.get(r)}" tabindex="0">` + def.cols.map(c => { const v = r[c]; const cls = (typeof v === 'number' && isNumCol(c) ? 'r' : '') + (typeof v === 'string' && v.length > 56 ? ' wrap' : ''); return `<td class="${cls}">${this.cell(def, r, c)}</td>`; }).join('') + '</tr>').join('') : `<tr><td colspan="${def.cols.length}"><div class="empty">${esc(def.opt.empty || 'Nothing here. That is usually good news.')}</div></td></tr>`;
+    const rowHtml = r => `<tr class="go${def.sel.has(r) ? ' picked' : ''}" data-i="${def._ix.get(r)}" tabindex="0">` + (def.pick ? `<td class="ck"><input type="checkbox" data-ck aria-label="Select this row"${def.sel.has(r) ? ' checked' : ''}></td>` : '') + def.cols.map(c => { const v = r[c]; const cls = (typeof v === 'number' && isNumCol(c) ? 'r' : '') + (typeof v === 'string' && v.length > 56 ? ' wrap' : ''); return `<td class="${cls}">${this.cell(def, r, c)}</td>`; }).join('') + '</tr>'; const span = def.cols.length + (def.pick ? 1 : 0);
+    const groups = def.group ? [...shown.reduce((m, r) => { const k = this.key(r[def.group]); (m.get(k) || m.set(k, []).get(k)).push(r); return m; }, new Map())] : null; const cnt2 = {}; if (groups) rows.forEach(r => { const k = this.key(r[def.group]); cnt2[k] = (cnt2[k] || 0) + 1; });
+    t.tBodies[0].innerHTML = shown.length ? (groups ? groups.sort((a, b) => cnt2[b[0]] - cnt2[a[0]]).map(([k, rs]) => `<tr class="grp"><td colspan="${span}"><button data-gr="${esc(k)}" aria-expanded="${!def.shut.has(k)}">${icon('chev', 13)}<b>${k === '' ? 'Not set' : this.cell(Object.assign({}, def, { opt: Object.assign({}, def.opt, { noAvatar: true }) }), rs[0], def.group)}</b><span>${num(cnt2[k])}</span></button></td></tr>${def.shut.has(k) ? '' : rs.map(rowHtml).join('')}`).join('') : shown.map(rowHtml).join('')) : `<tr><td colspan="${span}"><div class="empty">${esc(def.opt.empty || 'Nothing here. That is usually good news.')}</div></td></tr>`;
     const cnt = $(`[data-count="${id}"]`); if (cnt) cnt.textContent = rows.length === def.rows.length ? plural(def.rows.length, 'row') : `${num(rows.length)} of ${num(def.rows.length)}`;
     const more = $(`[data-more="${id}"]`);
     if (more) { more.hidden = rows.length <= def.limit; more.innerHTML = `Showing ${num(shown.length)} of ${num(rows.length)} <button class="btn sm" data-moreb="${id}">Show ${num(Math.min(250, rows.length - shown.length))} more</button>`; const b = $(`[data-moreb="${id}"]`); if (b) b.onclick = () => { def.limit += 250; this.draw(t); }; }
-    $$('th', t).forEach(th => th.onclick = () => { const c = th.dataset.col; if (def.sort === c) def.dir = -def.dir; else { def.sort = c; def.dir = isNumCol(c) ? -1 : 1; } this.draw(t); });
-    $$('tbody tr[data-i]', t).forEach(tr => { const open = e => { if (e.target.closest && e.target.closest('a[href],button,[data-peek]')) return; Peek.open(this.spec(def, def.rows[+tr.dataset.i]), tr); }; tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(e); }; });
+    this.filterBar(id, def, t, label); this.selBar(id, def, t);
+    $$('[data-hm]', t).forEach(b => b.onclick = e => { e.stopPropagation(); this.menu(b, def, b.dataset.hm, t, label, isNumCol); });
+    $$('[data-gr]', t).forEach(b => b.onclick = e => { e.stopPropagation(); const k = b.dataset.gr; if (def.shut.has(k)) def.shut.delete(k); else def.shut.add(k); this.draw(t); });
+    $$('[data-ck]', t).forEach(b => { b.onclick = e => { e.stopPropagation(); const r = def.rows[+b.closest('tr').dataset.i]; if (e.shiftKey && def._last) { const a = shown.indexOf(def._last), z = shown.indexOf(r); shown.slice(Math.min(a, z), Math.max(a, z) + 1).forEach(x => def.sel.add(x)); } else if (def.sel.has(r)) def.sel.delete(r); else def.sel.add(r); def._last = r; const y = t.parentElement.scrollTop; this.draw(t); t.parentElement.scrollTop = y; const again = $(`tr[data-i="${def._ix.get(r)}"] [data-ck]`, t); if (again) again.focus({ preventScroll: true }); }; });
+    const al = $('[data-all]', t); if (al) al.onclick = e => { e.stopPropagation(); if (rows.every(r => def.sel.has(r))) def.sel.clear(); else rows.forEach(r => def.sel.add(r)); this.draw(t); };
+    $$('th[data-col]', t).forEach(th => th.onclick = () => { const c = th.dataset.col; if (def.sort === c) def.dir = -def.dir; else { def.sort = c; def.dir = isNumCol(c) ? -1 : 1; } this.draw(t); });
+    $$('tbody tr[data-i]', t).forEach(tr => { const open = e => { if (e.target.closest && e.target.closest('a[href],button,input,.ck,[data-peek]')) return; Peek.open(this.spec(def, def.rows[+tr.dataset.i]), tr); }; tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(e); }; });
+  },
+  // The filters in force, each one removable
+  filterBar(id, def, t, label) {
+    const b = $(`[data-fil="${id}"]`); if (!b) return; const ks = Object.keys(def.only); b.hidden = !ks.length && !def.group;
+    b.innerHTML = ks.map(c => { const v = [...def.only[c]]; return `<button class="fchip" data-un="${esc(c)}">${esc(label(c))}: <b>${esc(v.slice(0, 2).map(x => x === '' ? 'not set' : sayValue(x === 'true' ? 'Yes' : x === 'false' ? 'No' : x, c)).join(' or '))}${v.length > 2 ? ` and ${v.length - 2} more` : ''}</b>${icon('x', 12)}</button>`; }).join('') + (def.group ? `<button class="fchip" data-ung>Grouped by <b>${esc(label(def.group))}</b>${icon('x', 12)}</button><button class="linkish" data-fold>${def.shut.size ? 'Open all' : 'Close all'}</button>` : '');
+    $$('[data-un]', b).forEach(x => x.onclick = () => { delete def.only[x.dataset.un]; this.draw(t); }); const g = $('[data-ung]', b); if (g) g.onclick = () => { def.group = null; def.shut.clear(); this.draw(t); };
+    const f = $('[data-fold]', b); if (f) f.onclick = () => { if (def.shut.size) def.shut.clear(); else this.view(def).forEach(r => def.shut.add(this.key(r[def.group]))); this.draw(t); };
+  },
+  // What to do with the rows you ticked
+  selBar(id, def, t) {
+    let bar = $(`[data-sel="${id}"]`); if (!def.sel.size) { if (bar) bar.remove(); return; } const wrap = t.closest('.panel'); if (!wrap) return; if (!bar) { bar = document.createElement('div'); bar.className = 'selbar'; bar.dataset.sel = id; wrap.appendChild(bar); }
+    const rows = [...def.sel]; const idc = ['UPN', 'Email', 'User', 'Device', 'App', 'Server', 'VM', 'Site', 'Name', def.cols[0]].find(c => rows[0][c]); const vals = rows.map(r => r[idc]).filter(Boolean); const people = rows.map(r => Store.users.get(String(r.UPN || r.Email || r.User || '').toLowerCase())).filter(Boolean);
+    bar.innerHTML = `<b>${num(rows.length)} selected</b><button class="btn sm" data-a="list">${icon('copy', 14)} Copy ${esc(({ UPN: 'addresse', Email: 'addresse', VM: 'VM' })[idc] || words(idc).toLowerCase())}s</button><button class="btn sm" data-a="ps">${icon('code', 14)} Copy for PowerShell</button><button class="btn sm" data-a="csv">${icon('export', 14)} CSV</button>${people.length === 2 ? `<button class="btn sm" data-a="cmp">${icon('compare', 14)} Compare</button>` : ''}<button class="icon-btn" data-a="none" aria-label="Clear the selection">${icon('x', 14)}</button>`;
+    $$('[data-a]', bar).forEach(b => b.onclick = e => { e.stopPropagation(); const a = b.dataset.a; if (a === 'none') { def.sel.clear(); this.draw(t); } else if (a === 'list') { copyText(vals.join('\r\n')); toast(`${plural(vals.length, 'line')} copied`); } else if (a === 'ps') { copyText('$items = @(\r\n' + vals.map(v => "    '" + String(v).replace(/'/g, "''") + "'").join('\r\n') + '\r\n)'); toast('Copied as a PowerShell list'); } else if (a === 'cmp') go(`#/compare/${encodeURIComponent(people[0].upn)}/${encodeURIComponent(people[1].upn)}`); else this.csv(def, rows); });
+  },
+  csv(def, rows) { const q = v => '"' + String(v == null ? '' : (Array.isArray(v) ? v.join('; ') : v)).replace(/"/g, '""').replace(/^([=+@\t])/, "'$1") + '"'; const text = [def.cols.join(',')].concat(rows.map(r => def.cols.map(c => q(r[c])).join(','))).join('\r\n'); Host.act({ type: 'saveFile', name: (def.opt.name || 'aev') + '.csv', text }, `CSV with ${plural(rows.length, 'row')} is ready to save`); },
+  // The menu on a column heading: what is in it, filter to a value, sort, group, hide
+  menu(btn, def, c, t, label, isNumCol) {
+    const old = $('#colmenu'); if (old) { const same = old.dataset.c === c && old.dataset.t === t.dataset.tbl; old.remove(); if (same) return; }
+    const rest = this.view(Object.assign({}, def, { only: Object.fromEntries(Object.entries(def.only).filter(([k]) => k !== c)), sort: null })); const numv = rest.map(r => r[c]).filter(v => typeof v === 'number').sort((a, b) => a - b); const isN = numv.length && isNumCol(c) || numv.length > 3 && new Set(numv).size > 8; const cnt = new Map(); rest.forEach(r => { const k = this.key(r[c]); cnt.set(k, (cnt.get(k) || 0) + 1); }); const top = [...cnt].sort((a, b) => b[1] - a[1]); const mx = top.length ? top[0][1] : 1; const uniq = cnt.size; const on = def.only[c];
+    const show = v => v === '' ? '<span class="faint">Not set</span>' : v === 'true' ? 'Yes' : v === 'false' ? 'No' : DATE_RX.test(v) ? esc(nearDate(v)) : esc(clip(sayValue(v, c), 34)); const m = document.createElement('div'); m.id = 'colmenu'; m.className = 'colmenu'; m.dataset.c = c; m.dataset.t = t.dataset.tbl; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', label(c));
+    const med = numv.length ? numv[Math.floor((numv.length - 1) / 2)] : 0; const list = !isN && uniq <= Math.max(60, rest.length * .6) || on;
+    m.innerHTML = `<div class="cm-h"><b>${esc(label(c))}</b><span>${uniq === rest.length && rest.length > 1 ? 'All different' : plural(uniq, 'different value')}</span></div>${isN ? `<div class="cm-n"><span>Lowest<b>${num(numv[0])}</b></span><span>Middle<b>${num(med)}</b></span><span>Highest<b>${num(numv[numv.length - 1])}</b></span><span>Total<b>${num(Math.round(numv.reduce((a, b) => a + b, 0) * 10) / 10)}</b></span></div>${Viz.histogram(numv, med)}` : ''}${list && !isN ? `<div class="cm-l">${top.slice(0, 40).map(([v, k]) => `<label><input type="checkbox" value="${esc(v)}"${on && on.has(v) ? ' checked' : ''}><i style="width:${Math.max(3, k / mx * 100)}%"></i><span>${show(v)}</span><b>${num(k)}</b></label>`).join('')}${top.length > 40 ? `<p>And ${num(top.length - 40)} more. Use the filter box.</p>` : ''}</div>` : ''}<div class="cm-b"><button data-m="a">${icon('up', 14)} Sort ${isN ? 'low to high' : 'A to Z'}</button><button data-m="d">${icon('down', 14)} Sort ${isN ? 'high to low' : 'Z to A'}</button>${uniq > 1 && uniq < rest.length && uniq <= 200 ? `<button data-m="g">${icon('groups', 14)} ${def.group === c ? 'Stop grouping' : 'Group by this'}</button>` : ''}${def.cols.length > 2 ? `<button data-m="h">${icon('eye', 14)} Hide this column</button>` : ''}</div>`;
+    document.body.appendChild(m); const r = btn.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth + 12)) + 'px'; m.style.top = Math.min(innerHeight - m.offsetHeight - 8, r.bottom + 6) + 'px';
+    const shut = e => { if (e && (m.contains(e.target) || e.target.closest && e.target.closest('[data-hm]'))) return; m.remove(); document.removeEventListener('pointerdown', shut, true); }; document.addEventListener('pointerdown', shut, true); m.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); m.remove(); btn.focus(); } };
+    $$('input', m).forEach(i => i.onchange = () => { const v = new Set($$('input:checked', m).map(x => x.value)); if (v.size) def.only[c] = v; else delete def.only[c]; this.draw(t); });
+    $$('[data-m]', m).forEach(b => b.onclick = () => { const a = b.dataset.m; if (a === 'a' || a === 'd') { def.sort = c; def.dir = a === 'a' ? 1 : -1; } else if (a === 'g') { def.group = def.group === c ? null : c; def.shut.clear(); if (def.group) def.limit = Math.max(def.limit, 400); } else { def.cols = def.cols.filter(x => x !== c); if (def.opt.name) State.set('cols:' + def.opt.name, def.cols); } m.remove(); this.draw(t); }); const f = $('input,button', m); if (f) f.focus();
   },
   // What a row opens: the person, device, app or group it is about, or the row itself with every field
   spec(def, r) {
@@ -382,7 +447,7 @@ const Table = {
     const cp = $(`[data-colp="${id}"]`); if (cp) cp.onclick = () => this.picker(id);
     const inp = $(`[data-filter="${id}"]`); if (inp) inp.oninput = debounce(() => { def.q = inp.value; this.draw(t); }, 120);
     $$(`[data-for="${id}"]`).forEach(ch => ch.onclick = () => { const i = +ch.dataset.chip; def.chip = def.chip === i ? null : i; $$(`[data-for="${id}"]`).forEach(x => x.classList.toggle('on', +x.dataset.chip === def.chip)); this.draw(t); });
-    const csv = $(`[data-csv="${id}"]`); if (csv) csv.onclick = () => { const rows = this.view(def); const q = v => '"' + String(v == null ? '' : (Array.isArray(v) ? v.join('; ') : v)).replace(/"/g, '""') + '"'; const text = [def.cols.join(',')].concat(rows.map(r => def.cols.map(c => q(r[c])).join(','))).join('\r\n'); Host.act({ type: 'saveFile', name: (def.opt.name || 'aev') + '.csv', text }, `CSV with ${plural(rows.length, 'row')} is ready to save`); };
+    const csv = $(`[data-csv="${id}"]`); if (csv) csv.onclick = () => this.csv(def, this.view(def));
     this.draw(t);
   }
 };
@@ -436,7 +501,7 @@ const Chart = {
     let g = `<line class="axis" x1="${L}" x2="${W - R}" y1="${axis}" y2="${axis}"/>`;
     const step = days <= 60 ? (W < 600 ? 30 : 14) : days <= 120 ? 30 : 60;
     for (let d = 0; d <= days; d += step) g += `<line class="tick" x1="${X(d)}" x2="${X(d)}" y1="${axis - 50}" y2="${axis + 4}"/><text x="${X(d)}" y="${axis + 18}" text-anchor="${d === 0 ? 'start' : X(d) > W - 40 ? 'end' : 'middle'}">${d === 0 ? 'today' : '+' + d + ' days'}</text>`;
-    g += `<rect x="${L}" y="${axis - 50}" width="${X(0) - L}" height="50" fill="var(--red-soft)" opacity=".7"/><text x="${L + 4}" y="${axis - 38}">expired</text>`;
+    g += `<rect x="${L}" y="${axis - 50}" width="${X(0) - L}" height="50" fill="var(--red-soft)" opacity=".7"/><text x="${L + 4}" y="${axis - 38}">${esc(opt.past || 'expired')}</text>`;
     g += `<line x1="${X(0)}" x2="${X(0)}" y1="${axis - 54}" y2="${axis + 4}" stroke="var(--accent)" stroke-width="1.5"/>`;
     const lanes = []; const placed = items.slice().sort((a, b) => a.d - b.d).map(it => { const x = X(it.d); let lane = 0; while (lanes[lane] !== undefined && x - lanes[lane] < 14) lane++; lanes[lane] = x; return Object.assign({ x, lane: Math.min(lane, 3) }, it); });
     g += placed.map(p => { const y = axis - 10 - p.lane * 12; const c = p.d < 0 ? 'var(--s-bad)' : p.d <= 14 ? 'var(--s-bad)' : p.d <= 30 ? 'var(--s-warn)' : 'var(--slate)'; return `<g class="mk"${p.peek ? ` data-peek="${esc(p.peek)}"` : ''}><title>${esc(p.t)}, ${esc(p.k)}, ${esc(daysText(p.d))}</title><line x1="${p.x}" x2="${p.x}" y1="${y}" y2="${axis}" stroke="${c}" stroke-width="1.2" opacity=".5"/><circle cx="${p.x}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="2"/></g>`; }).join('');
@@ -475,7 +540,7 @@ const Palette = {
       c = 0; for (const t of TOOLS) { if (c >= 4) break; if ((t.name + ' ' + t.desc + ' ' + t.slug).toLowerCase().includes(ql)) { add('Toolbox', 'tools', t.name, t.desc, '#/tool/' + t.slug); c++; } }
     }
     if (ql && ql.split(' ').length > 1) { const r = ask(q); if (r && r.conds.length) out.unshift({ grp: 'Answer', ic: 'search', label: r.title, sub: 'Read as: ' + [r.set.nouns || r.set.noun + 's'].concat(r.conds).join(', '), hash: '#/ask/' + enc(q.trim()) }); else if (ql.length > 6) out.push({ grp: 'Ask', ic: 'search', label: `Ask "${q.trim()}"`, sub: 'Works it out from the tenant', hash: '#/ask/' + enc(q.trim()) }); }
-    const cmds = [['Hide or show names', 'eye', 'privacy'], ['Present a board', 'tv', null, '#/boards'], ['Share a snapshot', 'export', 'snapshot'], ['Refresh the estate', 'refresh', { type: 'refresh' }], ['Export a report', 'export', null, '#/reports'], ['Switch light or dark', 'theme', 'theme'], ['Settings', 'settings', null, '#/settings'], ['Check permissions', 'key', null, '#/permissions'], ['Conditional Access What If', 'shield', null, '#/access/whatif']];
+    const cmds = [['Brief me', 'play', 'brief'], ['Help someone who can\'t sign in', 'help', null, '#/help'], ['Check a stolen account', 'alert', null, '#/help/stolen'], ['Answer a security questionnaire', 'quiz', null, '#/frameworks/questions'], ['Tidy up', 'broom', null, '#/fix/tidy'], ['Deadline calendar', 'calendar', null, '#/deadlines/calendar'], ['Hide or show names', 'eye', 'privacy'], ['Present a board', 'tv', null, '#/boards'], ['Share a snapshot', 'export', 'snapshot'], ['Refresh the estate', 'refresh', { type: 'refresh' }], ['Export a report', 'export', null, '#/reports'], ['Switch light or dark', 'theme', 'theme'], ['Settings', 'settings', null, '#/settings'], ['Check permissions', 'key', null, '#/permissions'], ['Conditional Access What If', 'shield', null, '#/access/whatif']];
     for (const c of cmds) if (!ql || c[0].toLowerCase().includes(ql)) out.push({ grp: 'Commands', ic: c[1], label: c[0], sub: '', cmd: c[2], hash: c[3] });
     return out.slice(0, 50);
   },
@@ -485,7 +550,7 @@ const Palette = {
     $('#palRes').innerHTML = this.cur.map((it, i) => { const h = it.grp !== grp ? `<div class="grp">${esc(it.grp)}</div>` : ''; grp = it.grp; return `${h}<div class="it ${i === 0 ? 'sel' : ''}" data-i="${i}" role="option"><span class="ic">${icon(it.ic, 15)}</span><span>${esc(it.label)}</span><small>${esc(it.sub)}</small></div>`; }).join('') || '<div class="empty">Nothing matches. Try a name, a UPN, a device or an error.</div>';
     $$('#palRes .it').forEach(el => el.onclick = () => this.run(+el.dataset.i));
   },
-  run(i) { const it = this.cur[i]; if (!it) return; this.close(); if (it.cmd === 'theme') toggleTheme(); else if (it.cmd === 'privacy') Privacy.toggle(); else if (it.cmd === 'snapshot') snapshotDialog(); else if (it.cmd) Host.act(it.cmd, 'Refreshing'); else if (it.hash) { const s = specFromHash(it.hash); if (s) Peek.open(s); else go(it.hash); } },
+  run(i) { const it = this.cur[i]; if (!it) return; this.close(); if (it.cmd === 'theme') toggleTheme(); else if (it.cmd === 'privacy') Privacy.toggle(); else if (it.cmd === 'snapshot') snapshotDialog(); else if (it.cmd === 'brief') Brief.start(); else if (it.cmd) Host.act(it.cmd, 'Refreshing'); else if (it.hash) { const s = specFromHash(it.hash); if (s) Peek.open(s); else go(it.hash); } },
   key(e) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.sel = Math.max(0, Math.min(this.cur.length - 1, this.sel + (e.key === 'ArrowDown' ? 1 : -1))); $$('#palRes .it').forEach((el, i) => el.classList.toggle('sel', i === this.sel)); const s = $('#palRes .it.sel'); if (s) s.scrollIntoView({ block: 'nearest' }); } else if (e.key === 'Enter') this.run(this.sel); else if (e.key === 'Escape') this.close(); }
 };
 function attentionItems() {

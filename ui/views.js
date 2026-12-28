@@ -92,7 +92,7 @@ Peek.types.user = upn => {
   const ca = caUser(u.upn); const ev = ca ? caEval(ca, 'Office 365', 'Windows', 'Mobile apps and desktop clients') : null; const evs = userEvents(u);
   return {
     title: u.name || u.upn, avatar: u.name || u.upn, sub: esc([x.JobTitle, x.Department, x.Office].filter(Boolean).join(', ') || (g ? 'Guest from ' + g.Domain : '')) + `<br><span class="faint">${esc(u.upn)}</span>`, full: '#/user/' + enc(u.upn),
-    actions: `<button class="btn sm" data-go="#/reach/user/${enc(u.upn)}">${icon('net', 14)} See their reach</button><button class="btn sm" data-go="#/compare/${enc(u.upn)}">${icon('compare', 14)} Compare</button>${starBtn('user', u.upn)}${portalBtn('user', { upn: u.upn }, 'Entra')}`,
+    actions: `<button class="btn sm" data-go="#/reach/user/${enc(u.upn)}">${icon('net', 14)} See their reach</button><button class="btn sm" data-go="#/help/${enc(u.upn)}">${icon('help', 14)} Help them</button><button class="btn sm" data-go="#/compare/${enc(u.upn)}">${icon('compare', 14)} Compare</button>${starBtn('user', u.upn)}${portalBtn('user', { upn: u.upn }, 'Entra')}`,
     body: verdictHtml(userVerdicts(u)) + more('What happened', Viz.timeline(evs, { max: 25 }), true, evs.length) +
       more('Conditional Access', ev ? caResult(ev) : '<p class="pk-say">Not in the access model.</p>', false) +
       more('Devices', u.devices.length ? lines(u.devices.map(d => ({ t: d.Device, d: `${d.Model || d.OS}, ${d.Release || d.OsVersion || ''}`, ic: 'device', r: statusDot(d.Compliance), peek: 'device|' + enc(d.Device) }))) : '<p class="pk-say">No managed devices.</p>', false, u.devices.length) +

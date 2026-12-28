@@ -65,7 +65,7 @@
   // Asked for by the automatic Windows test: open every page, then the first few things on it
   async function selfTest() {
     const failed = []; let passed = 0; let at = ''; const onErr = e => failed.push(`${at}: ${e.message}`); window.addEventListener('error', onErr);
-    const pages = NAV.flatMap(g => g.items.map(i => i.id)).concat(['fix/wins', 'fix/plan', 'map/paths', 'reach', 'compare', 'leaver', 'starters', 'groups', 'access/coverage', 'access/impact', 'people/admins', 'devices/health', 'apps/expiring', 'licences/planner', 'azure/cost', 'azure/servers', 'config', 'deadlines/windows', 'ask/guests not seen for 90 days']);
+    const pages = NAV.flatMap(g => g.items.map(i => i.id)).concat(['fix/wins', 'fix/plan', 'map/paths', 'reach', 'compare', 'leaver', 'starters', 'groups', 'access/coverage', 'access/impact', 'people/admins', 'devices/health', 'apps/expiring', 'licences/planner', 'azure/cost', 'azure/servers', 'config', 'deadlines/windows', 'deadlines/calendar', 'fix/tidy', 'help/stolen', 'people/emergency', 'access/flow', 'devices/fleet', 'frameworks/questions', 'ask/guests not seen for 90 days']);
     for (const p of pages) { at = p; location.hash = '#/' + p; await new Promise(r => setTimeout(r, 350)); const t = $('.page') ? $('.page').innerText : ''; if (t.length < 60 || /hit a problem|undefined|NaN/.test(t)) failed.push(`${p}: ${t.length < 60 ? 'empty page' : 'bad text'}`); else passed++; for (const e of $$('#main [data-peek]').slice(0, 3)) { try { if (Peek.resolve(e.dataset.peek)) passed++; else failed.push(`${p}: something opens nothing`); } catch (x) { failed.push(`${p}: ${x.message}`); } } }
     try { if (docx('Test', asBuilt()).length > 5000) passed++; else failed.push('As-built document is empty'); if (pageHtml('Test', boardPack()).length > 2000) passed++; else failed.push('Board pack is empty'); const s = await snapshotFile(true); const hid = JSON.stringify(anonymise(Store.d)).toLowerCase(); if (s.length > 100000 && !hid.includes(Store.d.tenant.domain.toLowerCase())) passed++; else failed.push('The snapshot is wrong or shows the tenant name'); } catch (x) { failed.push('Documents: ' + x.message); }
     window.removeEventListener('error', onErr); at = ''; location.hash = '#/today'; await new Promise(r => setTimeout(r, 700)); return { passed, failed };
@@ -114,7 +114,8 @@
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (Store.d) Palette.open(); }
     else if (e.key === 'F5') { e.preventDefault(); window._refreshing = true; Host.act({ type: 'refresh' }, 'Refreshing the estate'); }
-    else if (e.key === 'Escape') { if ($('#palette').classList.contains('on') || $('#dialog').classList.contains('on') || $('#notif').classList.contains('on')) closeFloating(); else if (Tour.on) Tour.stop(); else if (Peek.isOpen()) Peek.close(); else if (!Focus.close()) Present.stop(); }
+    else if (e.key === 'Escape' && $('#colmenu')) $('#colmenu').remove();
+    else if (e.key === 'Escape') { if ($('#palette').classList.contains('on') || $('#dialog').classList.contains('on') || $('#notif').classList.contains('on')) closeFloating(); else if (Tour.on) Tour.stop(); else if (Peek.isOpen()) Peek.close(); else if (Brief.on) Brief.stop(); else if (!Focus.close()) Present.stop(); }
     else if (e.key === 'F11') { e.preventDefault(); if (Store.d) Present.on ? Present.stop() : Present.start('executive'); }
     else if (e.altKey && e.key === 'ArrowLeft') history.back();
   });

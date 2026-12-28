@@ -73,7 +73,7 @@ const Plan = {
 function monday(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-plan]'); if (!b) return; const f = Store.findings.find(x => x.id === b.dataset.plan); if (!f) return; e.stopPropagation(); if (Plan.weekOf(f) === null) { Plan.set(f, Plan.offset()); toast('Added to this week. Move it on the plan page.'); } else { Plan.set(f, null); toast('Taken out of the plan'); } if (currentRoute().name === 'fix') render(true); Peek.redraw(); });
 
-const fixTabs = on => tabs('fix', [{ id: '', label: 'Every issue', n: Store.openFindings().length }, { id: 'wins', label: 'Quick wins' }, { id: 'plan', label: 'Plan', n: Store.openFindings().filter(f => Plan.weekOf(f) !== null).length }], on);
+const fixTabs = on => tabs('fix', [{ id: '', label: 'Every issue', n: Store.openFindings().length }, { id: 'wins', label: 'Quick wins' }, { id: 'tidy', label: 'Tidy up' }, { id: 'plan', label: 'Plan', n: Store.openFindings().filter(f => Plan.weekOf(f) !== null).length }], on);
 function winsView() {
   const fs = Store.openFindings(); const mx = Math.max(...fs.map(pointsFor), .1);
   const jit = (f, s) => (parseInt(hash(f.key + (s || '')), 36) % 100) / 100; const pts = fs.map(f => ({ x: (effortOf(f).n + .15 + jit(f) * .7) / 5, y: Math.min(1, pointsFor(f) / mx * .82 + jit(f, 'y') * .16), t: f.finding, c: f.severity === 'High' ? 'var(--s-bad)' : f.severity === 'Medium' ? 'var(--s-warn)' : 'var(--slate)', peek: 'finding|' + f.id }));

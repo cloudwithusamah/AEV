@@ -5,3 +5,17 @@ main#main { padding-top: 12px !important; }
 .tool-hero .kicker { display: none !important; }
 a.back, .page-head.tool-hero, .tool-hero { display: none !important; }
 .narrow.tool { margin-top: 0 !important; }
+
+/* The tools wear AEV's own look here, not the blog's */
+@font-face { font-family: 'Selawik'; src: url('../fonts/selawik-latin-400-normal.woff2') format('woff2'); font-weight: 400; }
+@font-face { font-family: 'Selawik'; src: url('../fonts/selawik-latin-600-normal.woff2') format('woff2'); font-weight: 600 700; }
+:root.in-aev { --f-display: 'Segoe UI Variable Display', 'Segoe UI', 'Selawik', system-ui, sans-serif; --f-body: 'Segoe UI Variable Text', 'Segoe UI', 'Selawik', system-ui, sans-serif; --f-mono: 'Segoe UI Variable Text', 'Segoe UI', 'Selawik', system-ui, sans-serif; --bg: #FFFFFF; --surface: #FFFFFF; --ink: #0B1B33; --muted: #46566E; --rule: #D8E1EC; --accent: #0A5BD3; --accent-2: #0A5BD3; --accent-soft: #E4EDFB; --signal: #8A5000; --ok: #17764A; --code-bg: #0E1522; --dot: transparent; font-size: 15px; }
+:root.in-aev[data-theme=dark] { --bg: #132238; --surface: #17294380; --ink: #EDF3FB; --muted: #B4C3D8; --rule: #263B59; --accent: #6FAEFF; --accent-2: #6FAEFF; --accent-soft: #1F3A60; --signal: #F2B855; --ok: #63D197; }
+.in-aev body { font-size: 15px; line-height: 1.5; background-image: none !important; }
+.in-aev body *:not(textarea):not(pre):not(code) { text-transform: none !important; letter-spacing: 0 !important; }
+.in-aev :is(textarea, pre, code, kbd, samp, pre *, code *) { font-family: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace !important; }
+.in-aev .narrow, .in-aev .narrow.tool { max-width: 1120px !important; width: auto !important; padding-left: 26px !important; padding-right: 26px !important; margin-left: auto !important; margin-right: auto !important; }
+.in-aev *:not(textarea) { box-shadow: none !important; }
+.in-aev :is(button, .btn, select, input, textarea) { border-radius: 8px !important; }
+.in-aev ::-webkit-scrollbar { width: 10px; height: 10px; } .in-aev ::-webkit-scrollbar-thumb { background: #93A2B8; border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+.in-aev svg:has(.sx-dot) { overflow: hidden !important; } .in-aev .kicker, .in-aev [class*=kick] { font-weight: 400; }

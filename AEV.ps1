@@ -1054,7 +1054,8 @@ $CollectorScript = {
         )
         $mcTitles = @('Retirement of SharePoint Add-Ins', 'Microsoft Entra: update to authentication methods policy', 'New Outlook for Windows becomes default', 'Teams: new meeting recap experience', 'Exchange Online: SMTP AUTH basic auth retirement', 'Intune: end of support for Android 10', 'Microsoft 365 Copilot: new admin controls', 'Purview: changes to retention labels UI', 'Defender for Office 365: Safe Links updates', 'OneDrive: sync client minimum version', 'Planner: premium plans rollout', 'Power BI: license changes for embedded', 'Windows: hotpatch for Windows 11 Enterprise', 'Entra ID: MFA enforcement for admin portals', 'Teams Rooms: firmware update required', 'SharePoint: classic site templates retirement')
         $j = 0
-        $D.Messages = @($mcTitles | ForEach-Object { $j++; [pscustomobject]@{ id = ('MC{0}' -f (1180000 + $j * 37)); title = $_; services = @((Pick $svcs)); category = (Pick @('planForChange', 'stayInformed', 'preventOrFixIssue')); isMajorChange = (Chance 0.3); actionRequiredByDateTime = $(if ($j -in 1, 5, 6, 14) { (Iso (-($j * 4 + 6))) } else { $null }); lastModifiedDateTime = (Iso ($j * 1.7)) } })
+        $mcSvc = @('SharePoint Online', 'Microsoft Entra', 'Microsoft 365 apps', 'Microsoft Teams', 'Exchange Online', 'Microsoft Intune', 'Microsoft Copilot (Microsoft 365)', 'Microsoft Purview', 'Microsoft Defender XDR', 'OneDrive for Business', 'Planner', 'Power BI', 'Windows', 'Microsoft Entra', 'Microsoft Teams', 'SharePoint Online')
+        $D.Messages = @($mcTitles | ForEach-Object { $j++; [pscustomobject]@{ id = ('MC{0}' -f (1180000 + $j * 37)); title = $_; services = @($mcSvc[$j - 1]); category = (Pick @('planForChange', 'stayInformed', 'preventOrFixIssue')); isMajorChange = (Chance 0.3); actionRequiredByDateTime = $(if ($j -in 1, 5, 6, 14) { (Iso (-($j * 4 + 6))) } else { $null }); lastModifiedDateTime = (Iso ($j * 1.7)) } })
 
         # Usage
         $D.UsageServices = [pscustomobject]@{ reportRefreshDate = (Iso 2).Substring(0, 10); exchangeActive = 371; exchangeInactive = 22; oneDriveActive = 344; oneDriveInactive = 49; sharePointActive = 352; sharePointInactive = 41; teamsActive = 366; teamsInactive = 27; yammerActive = 41; yammerInactive = 352; office365Active = 378; office365Inactive = 15 }
@@ -1078,7 +1079,7 @@ $CollectorScript = {
         }
         $D.SpoSettings = [pscustomobject]@{ sharingCapability = 'externalUserAndGuestSharing'; isResharingByExternalUsersEnabled = $true; sharingDomainRestrictionMode = 'none'; sharingAllowedDomainList = @(); sharingBlockedDomainList = @(); isUnmanagedSyncAppForTenantRestricted = $false; isLoopEnabled = $true; deletedUserPersonalSiteRetentionPeriodInDays = 365; isSiteCreationEnabled = $false }
         $winDevices = @($D.Devices | Where-Object { $_.operatingSystem -eq 'Windows' })
-        $D.Autopilot = @($winDevices | ForEach-Object { [pscustomobject]@{ serialNumber = $_.serialNumber; model = $_.model; manufacturer = $_.manufacturer; groupTag = (Pick @('Standard', 'Standard', 'Kiosk', 'Developer')); deploymentProfileAssignmentStatus = $(if (Chance 0.025) { 'notAssigned' } else { 'assignedUnkownSyncState' }); enrollmentState = 'enrolled'; lastContactedDateTime = $_.lastSyncDateTime; userPrincipalName = $_.userPrincipalName } })
+        $D.Autopilot = @($winDevices | ForEach-Object { [pscustomobject]@{ serialNumber = $_.serialNumber; model = $_.model; manufacturer = $_.manufacturer; groupTag = (Pick @('Standard', 'Standard', 'Kiosk', 'Developer')); deploymentProfileAssignmentStatus = $(if (Chance 0.025) { 'notAssigned' } else { (Pick @('assignedInSync', 'assignedInSync', 'assignedInSync', 'assignedInSync', 'assignedInSync', 'assignedOutOfSync')) }); enrollmentState = 'enrolled'; lastContactedDateTime = $_.lastSyncDateTime; userPrincipalName = $_.userPrincipalName } })
         $D.DeviceConfigs = @(
             [pscustomobject]@{ '@odata.type' = '#microsoft.graph.windowsUpdateForBusinessConfiguration'; displayName = 'WUfB Ring 1 - Pilot'; qualityUpdatesDeferralPeriodInDays = 0; featureUpdatesDeferralPeriodInDays = 0; qualityUpdatesPaused = $false; featureUpdatesPaused = $false; deadlineForQualityUpdatesInDays = 2; lastModifiedDateTime = (Iso 30) }
             [pscustomobject]@{ '@odata.type' = '#microsoft.graph.windowsUpdateForBusinessConfiguration'; displayName = 'WUfB Ring 2 - Broad'; qualityUpdatesDeferralPeriodInDays = 7; featureUpdatesDeferralPeriodInDays = 60; qualityUpdatesPaused = $true; featureUpdatesPaused = $false; deadlineForQualityUpdatesInDays = 3; lastModifiedDateTime = (Iso 4) }
@@ -3838,7 +3839,7 @@ $CollectorScript = {
 
         # ---- health score and chart data -------------------------------------------------------------
         $lowCount = @($findingRows | Where-Object { $_.Severity -eq 'Low' }).Count
-        $healthScore = [int][math]::Round(100 / (1 + (((10 * $high) + (3 * $med) + $lowCount) / 100)))   # same curve as Get-AevHealthScore; this block runs in its own runspace
+        $healthScore = [int][math]::Round(100 / (1 + (((10 * $high) + (3 * $med) + $lowCount) / 200)))   # same curve as Get-AevHealthScore; this block runs in its own runspace
         $chartSecureScore = @(foreach ($sc in ($scores | Sort-Object { ConvertTo-DateSafe $_.createdDateTime })) {
                 $dt = ConvertTo-DateSafe $sc.createdDateTime
                 if ($dt -and $sc.maxScore) { [pscustomobject]@{ Label = $dt.ToString('d MMM'); Value = (Get-Pct $sc.currentScore $sc.maxScore) } }
@@ -3849,7 +3850,7 @@ $CollectorScript = {
         $chartFindingsByArea = @($findingRows | Where-Object { $_.Severity -in 'High', 'Medium', 'Low' } | Group-Object Area | Sort-Object Count -Descending |
                 ForEach-Object { [pscustomobject]@{ Label = $_.Name; Value = $_.Count } })
 
-        $history = @(); $prev = $null; $changeList = New-Object System.Collections.Generic.List[object]; $prevTaken = $null
+        $history = @(); $prev = $null; $snapFile = ''; $changeList = New-Object System.Collections.Generic.List[object]; $prevTaken = $null
         try {
         # ---- snapshots, history and change tracking -----------------------------------------------------
         function Get-MetricValue { param([bool]$Ok, $Value) if ($Ok) { $Value } else { $null } }
@@ -3889,7 +3890,12 @@ $CollectorScript = {
             Apps         = $(if (Has 'App registrations') { @((Rows 'App registrations') | ForEach-Object { "$($_.displayName)" } | Sort-Object -Unique) } else { $null })
             CaPolicies   = $(if (Has 'Conditional Access') { @($caRows | ForEach-Object { "$($_.Policy) [$($_.State)]" }) } else { $null })
             Findings     = @($findingRows | Where-Object { $_.Severity -in 'High', 'Medium' } | ForEach-Object { ($_.Finding -replace '\d+(\.\d+)?', 'N') } | Sort-Object -Unique)
+            # area|high|medium|low, so the time machine can draw the estate as it was that day
+            Areas        = @($findingRows | Where-Object { $_.Severity -in 'High', 'Medium', 'Low' } | Group-Object Area | ForEach-Object { $g = $_.Group; '{0}|{1}|{2}|{3}' -f $_.Name, @($g | Where-Object { $_.Severity -eq 'High' }).Count, @($g | Where-Object { $_.Severity -eq 'Medium' }).Count, @($g | Where-Object { $_.Severity -eq 'Low' }).Count })
         }
+        # Azure and Exchange join later, so the score without them is kept too and like is compared with like
+        $core = [pscustomobject]@{ HealthScore = $healthScore; HighFindings = $high; MediumFindings = $med; PriorityFindings = $high + $med }
+        $snapFile = ''
 
         $history = @()
         $prev = $null
@@ -3910,6 +3916,10 @@ $CollectorScript = {
                 $ss = @{}
                 foreach ($sk in @($sets.Keys)) { $ss[$sk] = $sets[$sk] }
                 $ss['Findings'] = @(@($sets.Findings | Select-Object -Skip ([math]::Floor($dd / 5))) + @('Directory sync looks stalled', 'N Intune app(s) failing to install on N+ devices', 'Security defaults and Conditional Access are both off', 'N admin(s) share an account', 'SMTP AUTH is on for the whole tenant', 'N device(s) have the firewall turned off') | Select-Object -First ([math]::Max(0, @($sets.Findings).Count - [math]::Floor($dd / 5) + [math]::Ceiling($dd / 2.2))))
+                $ss['Areas'] = @($sets.Areas | ForEach-Object {
+                        $q = $_ -split '\|'; $k = ([int][char]$q[0][0] + $q[0].Length) % 5   # each area improved at its own pace
+                        '{0}|{1}|{2}|{3}' -f $q[0], ([int]$q[1] + [int][math]::Floor($dd / (6 + 3 * $k))), ([int]$q[2] + [int][math]::Floor($dd / (4 + $k)) + $(if ($q[0] -in 'Devices', 'Collaboration') { 1 } else { 0 })), [int]$q[3]
+                    })
                 if ($dd -eq 1) {
                     $ga = @($sets.GlobalAdmins); if ($ga.Count -gt 1) { $ss['GlobalAdmins'] = @($ga | Select-Object -First ($ga.Count - 1)) }
                     $pv = @($sets.Privileged); if ($pv.Count -gt 1) { $ss['Privileged'] = @($pv | Select-Object -Skip 1) }
@@ -3918,10 +3928,10 @@ $CollectorScript = {
                     $ss['Apps'] = @($sets.Apps | Select-Object -Skip 1)
                     $ss['Findings'] = @(@($sets.Findings | Select-Object -Skip 1) + @('Directory sync looks stalled', 'N Intune app(s) failing to install on N+ devices'))
                 }
-                $history += [pscustomobject]@{ Version = 1; Taken = (Get-Date).AddDays(-$dd).ToString('o'); Metrics = [pscustomobject]$mm; Sets = [pscustomobject]$ss }
+                $history += [pscustomobject]@{ Version = 2; Taken = (Get-Date).AddDays(-$dd).ToString('o'); Metrics = [pscustomobject]$mm; Sets = [pscustomobject]$ss; Core = $null; Extras = 'Azure' }
             }
             $prev = $history[-1]
-            $history += [pscustomobject]@{ Version = 1; Taken = (Get-Date).ToString('o'); Metrics = [pscustomobject]$metrics; Sets = [pscustomobject]$sets }
+            $history += [pscustomobject]@{ Version = 2; Taken = (Get-Date).ToString('o'); Metrics = [pscustomobject]$metrics; Sets = [pscustomobject]$sets; Core = $core; Extras = '' }
         }
         elseif ($cfg.SnapshotDir -and $org.id) {
             try {
@@ -3929,11 +3939,19 @@ $CollectorScript = {
                 if (-not (Test-Path $snapDir)) { New-Item -ItemType Directory -Path $snapDir -Force | Out-Null }
                 $snapFiles = @(Get-ChildItem -Path $snapDir -Filter '*.json' | Sort-Object Name)
                 foreach ($sf in ($snapFiles | Select-Object -Last 120)) {
-                    try { $history += (Get-Content -Path $sf.FullName -Raw | ConvertFrom-Json) } catch { }
+                    try {
+                        $old = Get-Content -Path $sf.FullName -Raw | ConvertFrom-Json
+                        # AEV 1.x scored on a steeper curve. Put old snapshots on today's, or the upgrade itself would look like progress.
+                        if ([int]$old.Version -lt 2 -and $null -ne $old.Metrics.HealthScore -and [double]$old.Metrics.HealthScore -gt 0) {
+                            $old.Metrics.HealthScore = [int][math]::Round(100 / (1 + ((100 / [double]$old.Metrics.HealthScore - 1) / 2)))
+                        }
+                        $history += $old
+                    } catch { }
                 }
                 if ($history.Count) { $prev = $history[-1] }
-                $snap = [pscustomobject]@{ Version = 1; Taken = (Get-Date).ToString('o'); Metrics = [pscustomobject]$metrics; Sets = [pscustomobject]$sets }
-                $snap | ConvertTo-Json -Depth 6 -Compress | Set-Content -Path (Join-Path $snapDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '.json')) -Encoding UTF8
+                $snap = [pscustomobject]@{ Version = 2; Taken = (Get-Date).ToString('o'); Metrics = [pscustomobject]$metrics; Sets = [pscustomobject]$sets; Core = $core; Extras = '' }
+                $snapFile = Join-Path $snapDir ((Get-Date).ToString('yyyyMMdd-HHmmss') + '.json')
+                $snap | ConvertTo-Json -Depth 6 -Compress | Set-Content -Path $snapFile -Encoding UTF8
                 if ($snapFiles.Count -gt 300) { $snapFiles | Select-Object -First ($snapFiles.Count - 300) | Remove-Item -Force -ErrorAction SilentlyContinue }
                 $history += $snap
             }
@@ -3958,7 +3976,7 @@ $CollectorScript = {
                 OpenAlerts = @('Security', 'Open security alerts', '', $false)
             }
             foreach ($mk in $metricInfo.Keys) {
-                $oldVal = $prev.Metrics.$mk; $newVal = $metrics[$mk]
+                $oldVal = $(if ($prev.Core -and $null -ne $prev.Core.$mk) { $prev.Core.$mk } else { $prev.Metrics.$mk }); $newVal = $metrics[$mk]
                 if ($null -eq $oldVal -or $null -eq $newVal) { continue }
                 $delta = [math]::Round([double]$newVal - [double]$oldVal, 1)
                 if ($delta -eq 0) { continue }
@@ -4004,7 +4022,7 @@ $CollectorScript = {
             }
         }
         $changeRows = @($changeList | Sort-Object @{ e = { @{ Worse = 0; Review = 1; Better = 2; Changed = 3 }[$_.Impact] } }, _Order, Area)
-        $historySeries = @($history | ForEach-Object { [pscustomobject]@{ Date = (ConvertTo-DateSafe $_.Taken); Metrics = $_.Metrics; Sets = $(if ($_.Sets) { [pscustomobject]@{ Findings = @($_.Sets.Findings); GlobalAdmins = @($_.Sets.GlobalAdmins); CaPolicies = @($_.Sets.CaPolicies) } } else { $null }) } } | Where-Object { $_.Date })
+        $historySeries = @($history | ForEach-Object { [pscustomobject]@{ Date = (ConvertTo-DateSafe $_.Taken); Metrics = $_.Metrics; Sets = $(if ($_.Sets) { [pscustomobject]@{ Findings = @($_.Sets.Findings); GlobalAdmins = @($_.Sets.GlobalAdmins); CaPolicies = @($_.Sets.CaPolicies); Areas = @($_.Sets.Areas | Where-Object { $_ }) } } else { $null }); Core = $_.Core; Extras = "$($_.Extras)" } } | Where-Object { $_.Date })
         }
         catch { [void]$sync.Notes.Add("AEV could not update change tracking: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
         # Sparklines and deltas for tiles, from snapshot history.
@@ -4354,6 +4372,7 @@ $CollectorScript = {
             Health     = [pscustomobject]@{ Score = $healthScore; High = $high; Medium = $med; Low = $lowCount }
             Charts     = [pscustomobject]@{ SecureScore = $chartSecureScore; DeviceOs = $chartDeviceOs; Licences = $chartLicences; FindingsByArea = $chartFindingsByArea }
             History    = $historySeries
+            SnapshotFile = $snapFile
             PreviousSnapshot = $prevTaken
             Changes    = $changeRows
             IsDemo     = [bool]$cfg.Demo
@@ -5851,16 +5870,40 @@ function Merge-AevAzure {
         if ($hist.Count) {
             $setM = { param($o, $k, $v) if ($o -is [System.Collections.IDictionary]) { $o[$k] = $v } elseif ($o.PSObject.Properties[$k]) { $o.$k = $v } else { $o | Add-Member -NotePropertyName $k -NotePropertyValue $v -Force } }
             $getM = { param($o, $k) if ($o -is [System.Collections.IDictionary]) { $o[$k] } else { $o.$k } }
-            $last = $hist[-1].Metrics; $old = & $getM $last 'HealthScore'
+            $last = $hist[-1].Metrics
             $new = Get-AevHealthScore $hi $md $lo
             & $setM $last 'HealthScore' $new; & $setM $last 'HighFindings' $hi; & $setM $last 'MediumFindings' $md; & $setM $last 'PriorityFindings' ($hi + $md)
-            # the change list compares against the previous snapshot, so its score lines follow too
-            if ($hist.Count -gt 1) {
+            $extras = (@($(if ($Result) { 'Azure' }), $(if ($m.ExchangeConnected) { 'Exchange' })) | Where-Object { $_ }) -join ','
+            $areasNow = @($hc.Rows | Where-Object { $_.Severity -in 'High', 'Medium', 'Low' } | Group-Object Area | ForEach-Object { $g = $_.Group; '{0}|{1}|{2}|{3}' -f $_.Name, @($g | Where-Object { $_.Severity -eq 'High' }).Count, @($g | Where-Object { $_.Severity -eq 'Medium' }).Count, @($g | Where-Object { $_.Severity -eq 'Low' }).Count })
+            & $setM $hist[-1] 'Extras' $extras
+            if ($hist[-1].Sets) { & $setM $hist[-1].Sets 'Areas' $areasNow }
+            # and the copy on disk, so the next refresh compares with the whole score
+            if (-not $m.IsDemo -and "$($m.SnapshotFile)" -and (Test-Path "$($m.SnapshotFile)")) {
+                try {
+                    $file = Get-Content -Path $m.SnapshotFile -Raw | ConvertFrom-Json
+                    & $setM $file.Metrics 'HealthScore' $new; & $setM $file.Metrics 'HighFindings' $hi; & $setM $file.Metrics 'MediumFindings' $md; & $setM $file.Metrics 'PriorityFindings' ($hi + $md)
+                    & $setM $file 'Extras' $extras; if ($file.Sets) { & $setM $file.Sets 'Areas' $areasNow }
+                    $file | ConvertTo-Json -Depth 6 -Compress | Set-Content -Path $m.SnapshotFile -Encoding UTF8
+                } catch { }
+            }
+            # demo: work the older days out from their areas, so the score, the counts and the map all agree
+            if ($m.IsDemo) {
+                $azA = @($areasNow | Where-Object { $_ -match '^(Azure|Servers|Exchange)\|' }); $n = $hist.Count
+                for ($i = 0; $i -lt $n - 1; $i++) {
+                    $h = $hist[$i]; $back = $n - 1 - $i; if (-not $h.Sets) { continue }
+                    $ar = @($h.Sets.Areas | Where-Object { $_ -notmatch '^(Azure|Servers|Exchange)\|' }) + @($azA | ForEach-Object { $q = $_ -split '\|'; '{0}|{1}|{2}|{3}' -f $q[0], ([int]$q[1] + [int][math]::Floor($back / 6)), ([int]$q[2] + [int][math]::Floor($back / 5)), $q[3] })
+                    & $setM $h.Sets 'Areas' $ar; & $setM $h 'Extras' $extras
+                    $a = 0; $b = 0; $c = 0; foreach ($x in $ar) { $q = $x -split '\|'; $a += [int]$q[1]; $b += [int]$q[2]; $c += [int]$q[3] }
+                    & $setM $h.Metrics 'HealthScore' (Get-AevHealthScore $a $b $c); & $setM $h.Metrics 'HighFindings' $a; & $setM $h.Metrics 'MediumFindings' $b; & $setM $h.Metrics 'PriorityFindings' ($a + $b)
+                }
+            }
+            # the change list compares against the previous snapshot, so its score lines follow too, but only when
+            # that snapshot covered the same things. Connecting Azure for the first time is not the tenant getting worse.
+            if ($hist.Count -gt 1 -and "$($hist[-2].Extras)" -eq $extras) {
                 $pm = $hist[-2].Metrics; $ch = ($m.Pages | Where-Object { $_.Name -eq 'Changes' } | Select-Object -First 1).Sections | Where-Object { $_.Key -eq 'Changes' } | Select-Object -First 1
                 if ($ch) {
                     foreach ($pair in @(@('HealthScore', 'Health score', $true, $new), @('HighFindings', 'High-priority findings', $false, $hi), @('MediumFindings', 'Medium-priority findings', $false, $md))) {
                         $was = & $getM $pm $pair[0]
-                        if ($m.IsDemo -and $pair[0] -eq 'HealthScore' -and $null -ne $old -and $null -ne $was) { $was = [math]::Max(0, [math]::Min(100, [math]::Round([double]$was + [double]$new - [double]$old))) }
                         $rows = @($ch.Rows | Where-Object { $_.Change -ne $pair[1] })
                         if ($null -ne $was -and [double]$was -ne [double]$pair[3]) {
                             $d = [math]::Round([double]$pair[3] - [double]$was, 1)
@@ -5870,7 +5913,6 @@ function Merge-AevAzure {
                     }
                 }
             }
-            if ($m.IsDemo -and $null -ne $old) { $shift = [double]$new - [double]$old; foreach ($h in ($hist | Select-Object -SkipLast 1)) { $v = & $getM $h.Metrics 'HealthScore'; if ($null -ne $v) { & $setM $h.Metrics 'HealthScore' ([math]::Max(0, [math]::Min(100, [math]::Round([double]$v + $shift)))) } } }
         }
         # frameworks: the Azure-only Cyber Essentials check and the Zero Trust infrastructure pillar
         $bm = $m.Pages | Where-Object { $_.Name -eq 'Benchmarks' } | Select-Object -First 1
@@ -12677,10 +12719,10 @@ function Invoke-AevUiMessage {
         'saveState' { try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; ($m.state | ConvertTo-Json -Depth 8) | Set-Content -Path (Join-Path $SettingsDir 'v2-state.json') -Encoding UTF8 } catch { } }
         # Word documents and web pages the interface has built. Only these two kinds, and only where the user says.
         'saveBytes' {
-            $ext = "$($m.ext)"; if ($ext -notin 'docx', 'html') { return }
+            $ext = "$($m.ext)"; if ($ext -notin 'docx', 'html', 'ics') { return }
             $dlg = [Microsoft.Win32.SaveFileDialog]::new()
             $dlg.FileName = Get-SafeFileName ([IO.Path]::GetFileNameWithoutExtension("$($m.name)")); $dlg.DefaultExt = ".$ext"
-            $dlg.Filter = $(if ($ext -eq 'docx') { 'Word document (*.docx)|*.docx' } else { 'Web page (*.html)|*.html' })
+            $dlg.Filter = $(if ($ext -eq 'docx') { 'Word document (*.docx)|*.docx' } elseif ($ext -eq 'ics') { 'Calendar file (*.ics)|*.ics' } else { 'Web page (*.html)|*.html' })
             if ($dlg.ShowDialog($script:V2Win)) { [IO.File]::WriteAllBytes($dlg.FileName, [Convert]::FromBase64String("$($m.data)")); Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" } }
         }
         'savePdf' {

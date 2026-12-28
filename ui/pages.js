@@ -5,6 +5,7 @@ const NAV = [
   { items: [
     { id: 'today', label: 'Today', icon: 'home' },
     { id: 'fix', label: 'Fix list', icon: 'fix', badge: 'fix' },
+    { id: 'help', label: 'Help desk', icon: 'help' },
     { id: 'map', label: 'Estate map', icon: 'net' },
     { id: 'boards', label: 'Boards', icon: 'tv' }] },
   { items: [
@@ -27,7 +28,7 @@ const NAV = [
     { id: 'portfolio', label: 'Tenants', icon: 'portfolio' },
     { id: 'settings', label: 'Settings', icon: 'settings' }] }
 ];
-const ALIAS = { user: 'people', compare: 'people', leaver: 'people', starters: 'people', groups: 'people', group: 'people', device: 'devices', app: 'apps', tool: 'toolbox', reach: 'map', config: 'history', changes: 'history', permissions: 'settings' };
+const ALIAS = { user: 'people', compare: 'help', leaver: 'help', starters: 'help', groups: 'people', group: 'people', device: 'devices', app: 'apps', tool: 'toolbox', reach: 'map', config: 'history', changes: 'history', permissions: 'settings' };
 const LOGO = '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M32 13 49 22.5 32 32 15 22.5Z" fill="#fff"/><path d="M15 24.5 31 33.5V51L15 42Z" fill="#fff" fill-opacity=".8"/><path d="M49 24.5V42L33 51V33.5Z" fill="#fff" fill-opacity=".56"/></svg>';
 
 function renderNav() {
@@ -63,7 +64,7 @@ const bySev = (a, b) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.seve
 // ---------------------------------------------------------------------------------------------
 const FixView = { status: 'Open', sev: null, area: null, owner: null, open: null };
 route('fix', arg => {
-  if (arg === 'wins') return winsView(); if (arg === 'plan') return planView();
+  if (arg === 'wins') return winsView(); if (arg === 'plan') return planView(); if (arg === 'tidy') { window.afterRender = main => { const b = $('#tdW', main); if (b) b.onclick = () => Docs.saveWord('AEV tidy up', tidyDoc()); }; return tidyView(); }
   const parts = arg ? arg.split('/') : [];
   if (parts[0] === 'sev') { Object.assign(FixView, { sev: parts[1], status: 'Open', area: null, owner: null, open: null }); }
   else if (parts[0] === 'area') { Object.assign(FixView, { area: parts[1], sev: null, status: 'Open', owner: null, open: null }); }

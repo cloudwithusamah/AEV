@@ -34,9 +34,10 @@ const Peek = {
     const scroll = keep ? $('.pk-body', p) && $('.pk-body', p).scrollTop : 0;
     const face = v.avatar ? `<span class="pk-av" style="background:${colourFor(v.avatar)}">${esc(initials(v.avatar))}</span>` : `<span class="pk-ic" ${v.colour ? `style="background:${v.colour};color:#fff"` : ''}>${icon(v.icon || 'info', 22)}</span>`;
     p.innerHTML = `<div class="pk-bar">${this.stack.length > 1 ? `<button class="icon-btn" data-pk="back" aria-label="Back" title="Back">${icon('back', 18)}</button>` : ''}<span class="pk-trail">${this.stack.length > 1 ? plural(this.stack.length - 1, 'step') + ' in' : ''}</span>
-      ${v.full ? `<a class="btn sm ghost full" href="${v.full}" data-full>Open full page</a>` : ''}<button class="icon-btn" data-pk="wide" aria-label="${this.wide ? 'Narrower' : 'Wider'}" title="${this.wide ? 'Narrower' : 'Wider'}">${icon(this.wide ? 'shrink' : 'grow', 17)}</button><button class="icon-btn" data-pk="close" aria-label="Close" title="Close (Esc)">${icon('x', 18)}</button></div>
-      <div class="pk-body" tabindex="-1"><div class="pk-head">${face}<div><h2 id="pkTitle">${esc(v.title)}</h2>${v.sub ? `<div class="pk-sub">${v.sub}</div>` : ''}${v.tags ? `<div class="tags">${v.tags}</div>` : ''}</div></div>${v.actions ? `<div class="pk-actions">${v.actions}</div>` : ''}${v.body || ''}</div>`;
+      ${Notes.can(spec) && !Store.d.snapshot ? `<button class="icon-btn" data-note aria-label="${Notes.get(spec) ? 'Edit your note' : 'Write a note'}" title="${Notes.get(spec) ? 'Edit your note' : 'Write a note'}">${icon('note', 17)}</button>` : ''}${v.full ? `<a class="btn sm ghost full" href="${v.full}" data-full>Open full page</a>` : ''}<button class="icon-btn" data-pk="wide" aria-label="${this.wide ? 'Narrower' : 'Wider'}" title="${this.wide ? 'Narrower' : 'Wider'}">${icon(this.wide ? 'shrink' : 'grow', 17)}</button><button class="icon-btn" data-pk="close" aria-label="Close" title="Close (Esc)">${icon('x', 18)}</button></div>
+      <div class="pk-body" tabindex="-1"><div class="pk-head">${face}<div><h2 id="pkTitle">${esc(v.title)}</h2>${v.sub ? `<div class="pk-sub">${v.sub}</div>` : ''}${v.tags ? `<div class="tags">${v.tags}</div>` : ''}</div></div>${v.actions ? `<div class="pk-actions">${v.actions}</div>` : ''}${Notes.can(spec) ? Notes.html(spec) : ''}${v.body || ''}</div>`;
     p.classList.add('on'); p.classList.toggle('wide', this.wide); p.setAttribute('aria-hidden', 'false'); document.body.classList.add('peeking');
+    $$('[data-note]', p).forEach(b => b.onclick = e => { e.stopPropagation(); Notes.edit(spec, v.title); });
     const body = $('.pk-body', p); hydrateIcons(body); bindPage(body); if (typeof bindFindings === 'function') bindFindings(body); if (v.after) v.after(body);
     body.scrollTop = scroll || 0; if (!keep) body.focus({ preventScroll: true });
   }
@@ -87,7 +88,7 @@ const SECTION_OPT = {
   AzUntagged: { cols: ['Resource', 'Type', 'Missing'] }, Groups: { cols: ['Name', 'Type', 'Owners'] }, MessageCentre: { cols: ['Title', 'Services', 'DaysUntilAction'], labels: { DaysUntilAction: 'Act within' } }, ConfigChanges: { cols: ['When', 'Name', 'Change', 'Who'] }, Cis: { cols: ['Control', 'Title', 'Result'] },
   ServiceHealth: { cols: ['Service', 'Status'] }, AutoPilot: {}, Autopilot: { cols: ['Serial', 'Model', 'Profile'] }, UpdateCompliance: { cols: ['Release', 'Devices', 'OnLatest', 'Hotpatched', 'Behind'] }, AzBackup: { cols: ['VM', 'Protected', 'LastStatus'] }, AzKeyVaultItems: { cols: ['Name', 'Vault', 'Kind', 'DaysLeft'] }
 };
-const words = c => String(c).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/\bUpn\b/i, 'UPN').replace(/ Gb$/i, ' (GB)').replace(/\bId\b/, 'ID').replace(/^./, m => m.toUpperCase()).replace(/ ([A-Z])(?=[a-z])/g, (m, a) => ' ' + a.toLowerCase());
+const words = c => String(c).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/\bUpn\b/i, 'UPN').replace(/ Gb$/i, ' (GB)').replace(/\bId\b/, 'ID').replace(/\bOs\b/, 'OS').replace(/\bIps?\b/, 'IP').replace(/\bRbac\b/, 'RBAC').replace(/\bSso\b/, 'SSO').replace(/\bApi\b/, 'API').replace(/\bSpf\b/, 'SPF').replace(/\bTls\b/, 'TLS').replace(/\bMfa\b/, 'MFA').replace(/^./, m => m.toUpperCase()).replace(/ ([A-Z])(?=[a-z])/g, (m, a) => ' ' + a.toLowerCase());
 
 // What a field refers to: a person, a device, an app or a group
 function entityFor(field, v) {
@@ -105,7 +106,7 @@ function facts(row, key, opt) {
   opt = opt || {}; const cols = (opt.cols || Object.keys(row)).filter(c => !c.startsWith('_') && row[c] !== null && row[c] !== undefined && row[c] !== '' && !(Array.isArray(row[c]) && !row[c].length));
   const all = key ? Store.rows(key) : [];
   return `<div class="facts">${cols.map(c => {
-    const v = row[c]; const txt = Array.isArray(v) ? (typeof v[0] === 'object' ? plural(v.length, 'item') : v.join(', ')) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : /T\d\d:\d\d/.test(String(v)) ? fmtWhen(v) : typeof v === 'number' ? num(v) : String(v);
+    const v = row[c]; const txt = Array.isArray(v) ? (typeof v[0] === 'object' ? plural(v.length, 'item') : v.join(', ')) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : DATE_RX.test(String(v)) ? longDate(v) : typeof v === 'number' ? num(v) : String(sayValue(v, c));
     const label = (opt.labels && opt.labels[c]) || (c === 'DaysLeft' ? 'Days left' : words(c)); const ent = entityFor(c, v);
     let spec = ent;
     if (!spec) { const same = all.filter(r => r[c] === v); spec = Peek.reg(() => fieldView(label, c, v, txt, key, same, all)); }

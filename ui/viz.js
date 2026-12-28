@@ -4,7 +4,7 @@
 
 const AREA_COL = {
   identity: ['#8FB2F5', '#2F6BE0', '#2355BA'], security: ['#93A6C6', '#34507F', '#283F66'], devices: ['#83CDD3', '#0E8792', '#0B6C75'], apps: ['#C39BE2', '#8A3FC0', '#6F309D'],
-  data: ['#8CC4E6', '#1478B4', '#0F6194'], licences: ['#E9C57E', '#B97F12', '#96660C'], azure: ['#A9BEDF', '#5877A6', '#456189'], tenant: ['#93CFAD', '#23834F', '#1B6A3F']
+  data: ['#8CC4E6', '#1478B4', '#0F6194'], licences: ['#F4E2BC', '#B97F12', '#96660C'], azure: ['#A9BEDF', '#5877A6', '#456189'], tenant: ['#93CFAD', '#23834F', '#1B6A3F']
 };
 const areaCol = id => (AREA_COL[id] || AREA_COL.security)[1];
 const f1 = n => (+n).toFixed(1);
