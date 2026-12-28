@@ -12451,6 +12451,8 @@ function Import-AevWebView2 {
         $core = Join-Path $d 'Microsoft.Web.WebView2.Core.dll'; $wpf = Join-Path $d 'Microsoft.Web.WebView2.Wpf.dll'
         if (-not ((Test-Path $core) -and (Test-Path $wpf))) { continue }
         try {
+            # files from a downloaded zip carry a 'from the internet' mark, and .NET refuses to load marked DLLs
+            Get-ChildItem $d -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
             Add-Type -Path $core; Add-Type -Path $wpf
             $arch = if ([Environment]::Is64BitProcess) { 'win-x64' } else { 'win-x86' }
             $native = Join-Path $d "runtimes\$arch\native"

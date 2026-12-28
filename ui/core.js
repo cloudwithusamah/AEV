@@ -108,7 +108,7 @@ const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 function esc(v) { if (v === null || v === undefined) return ''; return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 const num = n => (n === null || n === undefined || n === '' || isNaN(n)) ? (n === null || n === undefined ? '' : String(n)) : Number(n).toLocaleString('en-GB');
 const plural = (n, w, p) => `${num(n)} ${n === 1 ? w : (p || w + 's')}`;
-function initials(name) { const p = String(name || '?').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); }
+function initials(name) { name = String(name || '').replace(/\s*\(.*\)/g, ''); const p = String(name || '?').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/); return ((p[0] || '?')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase(); }
 const PALETTE = ['#0B5CD6', '#0A7583', '#6D4BD2', '#B8326E', '#A35A0C', '#2B8556', '#3459C0', '#A3442A', '#11727C', '#5C51C6'];
 function colourFor(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; }
 function avatar(name, size) { const z = size || 22; return `<span class="avatar" style="width:${z}px;height:${z}px;font-size:${Math.round(z * .42)}px;background:${colourFor(name)}" aria-hidden="true">${esc(initials(name))}</span>`; }
