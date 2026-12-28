@@ -927,6 +927,7 @@ $CollectorScript = {
             (Pol 'CA008 - Block sign-ins from high-risk countries' 'enabled' $baseUsers -Grant ([pscustomobject]@{ operator = 'OR'; builtInControls = @('block') }) -Loc @('Blocked countries') -Mod 160)
             (Pol 'CA009 - Old test policy' 'disabled' @{ includeUsers = @($tom.id); excludeUsers = @(); includeGroups = @(); excludeGroups = @(); includeRoles = @(); excludeRoles = @() } -Grant ([pscustomobject]@{ operator = 'OR'; builtInControls = @('mfa') }) -Mod 700)
         )
+        @($D.Ca | Where-Object { $_.displayName -like 'CA005*' })[0].conditions | Add-Member signInRiskLevels @('high') -Force
         $D.Risky = @(
             [pscustomobject]@{ userDisplayName = $members[40].displayName; userPrincipalName = $members[40].userPrincipalName; riskLevel = 'high'; riskState = 'atRisk'; riskDetail = 'none'; riskLastUpdatedDateTime = (Iso 0.4) }
             [pscustomobject]@{ userDisplayName = $members[77].displayName; userPrincipalName = $members[77].userPrincipalName; riskLevel = 'medium'; riskState = 'atRisk'; riskDetail = 'none'; riskLastUpdatedDateTime = (Iso 2) }
@@ -2359,7 +2360,7 @@ $CollectorScript = {
             $parts = $Version.Split('.')
             if ($parts.Count -lt 3) { return 'Windows (unknown)' }
             $build = 0; [void][int]::TryParse($parts[2], [ref]$build)
-            $map11 = @{ 26200 = '25H2'; 26100 = '24H2'; 22631 = '23H2'; 22621 = '22H2'; 22000 = '21H2' }
+            $map11 = @{ 28000 = '26H1'; 26300 = '26H2'; 26200 = '25H2'; 26100 = '24H2'; 22631 = '23H2'; 22621 = '22H2'; 22000 = '21H2' }
             $map10 = @{ 19045 = '22H2'; 19044 = '21H2'; 19043 = '21H1'; 19042 = '20H2'; 19041 = '2004'; 18363 = '1909'; 17763 = '1809 / LTSC 2019'; 14393 = '1607 / LTSB 2016' }
             if ($build -ge 22000) { $r = $map11[$build]; if (-not $r) { $r = "build $build" }; return "Windows 11 $r" }
             if ($build -gt 0) { $r = $map10[$build]; if (-not $r) { $r = "build $build" }; return "Windows 10 $r" }
@@ -2847,7 +2848,7 @@ $CollectorScript = {
 
         try {
         # ---- licence costs --------------------------------------------------------------------------------
-        $cur = if ($cfg.Currency) { "$($cfg.Currency)" } else { '$' }
+        $cur = if ($cfg.Demo) { [string][char]0xA3 } elseif ($cfg.Currency) { "$($cfg.Currency)" } else { '$' }
         $prices = $cfg.Prices
         $monthlyWaste = 0.0; $monthlySpare = 0.0; $pricedSkus = 0
         foreach ($l in $licenceRows) {
@@ -6026,7 +6027,7 @@ function Get-AevUiPayload {
     }
     $data['settings'] = [ordered]@{
         inactiveDays = [int]$script:Settings.InactiveDays; staleDeviceDays = [int]$script:Settings.StaleDeviceDays; credentialExpiryDays = [int]$script:Settings.CredentialExpiryDays
-        currency = "$($script:Settings.Currency)"; breakGlass = "$($script:Settings.BreakGlass)"; requiredTags = "$($script:Settings.RequiredTags)"
+        currency = $(if ($Demo -or $script:DemoMode) { [string][char]0xA3 } else { "$($script:Settings.Currency)" }); breakGlass = "$($script:Settings.BreakGlass)"; requiredTags = "$($script:Settings.RequiredTags)"
         brandCompany = "$($script:Settings.Brand.Company)"; brandColour = "$($script:Settings.Brand.Colour)"; ticketUrl = "$($script:Settings.TicketUrl)"
         notify = $script:Settings.Notify; webhooks = [ordered]@{ teams = [bool]"$($script:Settings.Webhooks.Teams)"; slack = [bool]"$($script:Settings.Webhooks.Slack)"; generic = [bool]"$($script:Settings.Webhooks.Generic)" }
     }
@@ -9530,7 +9531,8 @@ $script:UpdateTimer.Add_Tick({
         try { $latest = [version](($s.Tag -replace '^[vV]', '') -replace '[^\d\.].*$', ''); $mine = [version]$AppVersion } catch { }
         if ($latest -and $mine -and $latest -gt $mine) {
             $Ui.UpdateText.Text = "Version $latest is available."
-            Show-Toast "AEV $latest is available (you have $AppVersion)." 'Info' 'Update now' 'aev:update'
+            if ($script:V2Mode) { Send-AevUi @{ type = 'update'; version = "$latest" } }
+            else { Show-Toast "AEV $latest is available (you have $AppVersion)." 'Info' 'Update now' 'aev:update' }
         }
         elseif ($s.Manual) { $Ui.UpdateText.Text = "You're on the latest version ($AppVersion)." }
     })
@@ -12474,6 +12476,10 @@ function Send-AevUiModel {
     $data['portfolio'] = @(try { @(Get-PortfolioTenants) | ForEach-Object { [ordered]@{ name = "$($_.Name)"; tenantId = "$($_.TenantId)"; current = [bool]$_.Current; taken = $(if ($_.Taken) { ([datetime]$_.Taken).ToUniversalTime().ToString('o') } else { $null }); metrics = (ConvertTo-AevExportValue $_.Metrics); series = @($_.Series) } } } catch { })
     $data['schedules'] = @(try { @(Get-ScheduledTask -TaskPath '\AEV\' -ErrorAction Stop) | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue; [ordered]@{ name = "$($_.TaskName)"; state = "$($_.State)"; next = $(if ($i.NextRunTime) { $i.NextRunTime.ToString('o') } else { $null }); last = $(if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) { $i.LastRunTime.ToString('o') } else { $null }); result = $i.LastTaskResult; command = "$($_.Actions[0].Arguments)" } } } catch { })
     $data['azureBusy'] = [bool]$script:AzureBusy
+    $data['version'] = $AppVersion
+    # Plans, boards, watch list and column choices: written by the page, kept on this PC, handed back as they were
+    $statePath = Join-Path $SettingsDir 'v2-state.json'
+    if (Test-Path $statePath) { try { $data['state'] = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json } catch { Write-AevLog "v2-state.json could not be read: $($_.Exception.Message)" } }
     $script:V2Core.PostWebMessageAsJson('{"type":"model","data":' + ($data | ConvertTo-Json -Depth 12 -Compress) + '}')
 }
 function Stop-AevV2Collection {
@@ -12623,7 +12629,8 @@ function Invoke-AevUiMessage {
     $m = $Json | ConvertFrom-Json
     switch ("$($m.type)") {
         'ready' {
-            Set-AevV2Chrome "$($m.theme)"
+            Set-AevV2Chrome "$($m.theme)" "$($m.look)"
+            if (-not $SelfTest -and -not $script:V2UpdateChecked) { $script:V2UpdateChecked = $true; try { Start-UpdateCheck } catch { } }
             if ($script:Model) { Send-AevUiModel }
             elseif ($Demo) { Start-AevV2Collection -Demo }
             elseif (Get-MgContext) { Start-AevV2Collection }
@@ -12666,8 +12673,26 @@ function Invoke-AevUiMessage {
             if ($dlg.ShowDialog($script:V2Win)) { [IO.File]::WriteAllText($dlg.FileName, "$($m.text)", [Text.UTF8Encoding]::new($true)); Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" } }
         }
         'saveState' { try { New-Item -ItemType Directory -Path $SettingsDir -Force | Out-Null; ($m.state | ConvertTo-Json -Depth 8) | Set-Content -Path (Join-Path $SettingsDir 'v2-state.json') -Encoding UTF8 } catch { } }
-        'theme' { Set-AevV2Chrome "$($m.theme)"; $script:Settings.Theme = $(if ("$($m.theme)" -eq 'dark') { 'Dark' } else { 'Light' }); try { Save-AevSettings } catch { } }
-        'tvMode' { $script:V2Win.WindowState = 'Maximized'; Send-AevUi @{ type = 'toast'; text = 'TV mode: press F11 or Esc to leave' } }
+        # Word documents and web pages the interface has built. Only these two kinds, and only where the user says.
+        'saveBytes' {
+            $ext = "$($m.ext)"; if ($ext -notin 'docx', 'html') { return }
+            $dlg = [Microsoft.Win32.SaveFileDialog]::new()
+            $dlg.FileName = Get-SafeFileName ([IO.Path]::GetFileNameWithoutExtension("$($m.name)")); $dlg.DefaultExt = ".$ext"
+            $dlg.Filter = $(if ($ext -eq 'docx') { 'Word document (*.docx)|*.docx' } else { 'Web page (*.html)|*.html' })
+            if ($dlg.ShowDialog($script:V2Win)) { [IO.File]::WriteAllBytes($dlg.FileName, [Convert]::FromBase64String("$($m.data)")); Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" } }
+        }
+        'savePdf' {
+            $dlg = [Microsoft.Win32.SaveFileDialog]::new()
+            $dlg.FileName = Get-SafeFileName ([IO.Path]::GetFileNameWithoutExtension("$($m.name)")); $dlg.DefaultExt = '.pdf'; $dlg.Filter = 'PDF file (*.pdf)|*.pdf'
+            if ($dlg.ShowDialog($script:V2Win)) { Export-AevPdf "$($m.html)" $dlg.FileName; Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" } }
+        }
+        'update' { $Window = $script:V2Win; Invoke-AevSelfUpdate }
+        'selfTest' { $script:V2TestResult = $m }
+        'theme' { Set-AevV2Chrome "$($m.theme)" "$($m.look)"; $script:Settings.Theme = $(if ("$($m.theme)" -eq 'dark') { 'Dark' } else { 'Light' }); try { Save-AevSettings } catch { } }
+        'tvMode' {
+            if ($m.on) { $script:V2WasState = $script:V2Win.WindowState; $script:V2Win.WindowState = 'Maximized'; Send-AevUi @{ type = 'toast'; text = 'Press Esc to leave' } }
+            elseif ($script:V2WasState) { $script:V2Win.WindowState = $script:V2WasState; $script:V2WasState = $null }
+        }
         'addTenant' { $Window = $script:V2Win; try { Show-OtherTenantDialog } catch { Write-AevLog "addTenant: $($_.Exception.Message)" } }
         'scheduleWizard' { $Window = $script:V2Win; try { Show-ScheduleDialog } catch { Write-AevLog "schedule: $($_.Exception.Message)" } }
         'classic' { $script:V2Failed = $true; $script:V2Win.Close() }
@@ -12706,11 +12731,30 @@ function Invoke-AevUiMessage {
 }
 # The window behind the page: its colour shows in the resize border, so it follows the theme
 function Set-AevV2Chrome {
-    param([string]$Theme)
+    param([string]$Theme, [string]$Look)
     if (-not $script:V2Win) { return }
-    $hex = if ($Theme -eq 'dark') { '#0C0D10' } else { '#E9EBEF' }
+    $hex = if ($Look -in 'black', 'contrast') { '#000000' } elseif ($Theme -eq 'dark') { '#0A1424' } else { '#E9EFF6' }
     $script:V2Win.Background = [Windows.Media.BrushConverter]::new().ConvertFromString($hex)
     try { $c = [System.Drawing.ColorTranslator]::FromHtml($hex); $script:V2View.DefaultBackgroundColor = $c } catch { }
+}
+# Self-test for the 2.0 window (-Demo -SelfTest, with AEV_SELFTEST_UI=2): opens the real window on the demo tenant,
+# asks the page to walk through itself, writes selftest-ui.txt and a picture of the window, and closes.
+function Start-AevV2SelfTest {
+    $script:V2TestResult = $null; $script:V2TestAsked = $false; $script:V2TestStart = [datetime]::Now
+    $script:V2TestTimer = [Windows.Threading.DispatcherTimer]::new(); $script:V2TestTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $script:V2TestTimer.Add_Tick({
+            try {
+                if (-not $script:V2TestResult -and ([datetime]::Now - $script:V2TestStart).TotalSeconds -gt 300) { $script:V2TestResult = [pscustomobject]@{ passed = 0; failed = @('Timed out: the window opened but the pages were never tested') } }
+                if ($script:V2TestResult) {
+                    $script:V2TestTimer.Stop()
+                    if ($OutputPath) { try { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null; $fs = [IO.File]::Create((Join-Path $OutputPath 'aev-2.png')); $script:V2ShotFile = $fs; $script:V2Shot = $script:V2Core.CapturePreviewAsync([Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat]::Png, $fs) } catch { Write-AevLog "Self-test picture: $($_.Exception.Message)" } }
+                    $script:V2CloseTimer = [Windows.Threading.DispatcherTimer]::new(); $script:V2CloseTimer.Interval = [TimeSpan]::FromSeconds(3)
+                    $script:V2CloseTimer.Add_Tick({ $script:V2CloseTimer.Stop(); try { $script:V2ShotFile.Dispose() } catch { }; $script:V2Win.Close() }); $script:V2CloseTimer.Start()
+                }
+                elseif ($script:Model -and $script:V2Core -and -not $script:AzureBusy -and -not $script:V2TestAsked) { $script:V2TestAsked = $true; Send-AevUi @{ type = 'selfTest' } }
+            } catch { $script:V2TestResult = [pscustomobject]@{ passed = 0; failed = @("Self-test timer: $($_.Exception.Message)") } }
+        })
+    $script:V2TestTimer.Start()
 }
 function Show-AevV2Shell {
     Add-Type -AssemblyName System.Drawing
@@ -12746,10 +12790,13 @@ function Show-AevV2Shell {
         })
     $win.Add_Loaded({ [void]$script:V2View.EnsureCoreWebView2Async() })
     $win.Add_Closing({ Stop-AevV2Collection })
+    if ($SelfTest) { Start-AevV2SelfTest }
     [void]$win.ShowDialog()
 }
 
-if (-not $ClassicUI -and -not $SelfTest -and (Test-AevV2)) {
+$script:SelfTestV2 = [bool]($SelfTest -and "$env:AEV_SELFTEST_UI" -eq '2')
+if ($script:SelfTestV2 -and -not (Test-AevV2)) { Write-Error 'The 2.0 interface could not start: check the ui and lib folders and the WebView2 runtime.'; exit 1 }
+if (-not $ClassicUI -and (-not $SelfTest -or $script:SelfTestV2) -and (Test-AevV2)) {
     # The classic helpers (Azure, exports, dialogs) report through these; while the 2.0 window is up they go to the page.
     $script:ClassicFns = @{}
     foreach ($fn in 'Show-Toast', 'Show-Error', 'Show-Model') { $script:ClassicFns[$fn] = (Get-Item "function:$fn" -ErrorAction SilentlyContinue).ScriptBlock }
@@ -12758,6 +12805,13 @@ if (-not $ClassicUI -and -not $SelfTest -and (Test-AevV2)) {
     function Show-Error { param($Err) $msg = if ($Err -is [System.Management.Automation.ErrorRecord]) { $Err.Exception.Message } else { "$Err" }; Write-AevLog $msg; Send-AevUi @{ type = 'error'; text = $msg } }
     function Show-Model { param($Model) Send-AevUiModel }
     Show-AevV2Shell
+    if ($script:SelfTestV2) {
+        $r = $script:V2TestResult; $bad = @($(if ($script:V2Failed) { 'The 2.0 window failed to start' }) + @($r.failed) | Where-Object { $_ })
+        $lines = @("AEV $AppVersion interface self-test: $([int]$r.passed) passed, $($bad.Count) failed") + @($bad | ForEach-Object { "FAIL  $_" })
+        try { if ($OutputPath) { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null; Set-Content -Path (Join-Path $OutputPath 'selftest-ui.txt') -Value $lines -Encoding UTF8 } } catch { }
+        $lines | ForEach-Object { [Console]::Out.WriteLine($_) }
+        if ($bad.Count -or -not [int]$r.passed) { exit 1 } else { exit 0 }
+    }
     if (-not $script:V2Failed) { return }
     # fall back to the classic interface with its own helpers
     $script:V2Mode = $false
@@ -12783,6 +12837,7 @@ $Ui.Nav.SelectedItem = $script:NavItems['Overview']
 Show-Page 'Overview'
 $Window.Add_ContentRendered({
         try { Start-UpdateCheck } catch { }
+        if (-not $ClassicUI -and -not $SelfTest -and -not $script:V2Failed) { Write-AevLog "The 2.0 interface did not start. ui folder: $(Test-Path (Join-Path $script:UiDir 'index.html')); WebView2 files: $(@($script:Wv2LibDirs | Where-Object { Test-Path $_ }).Count)"; Show-Toast 'This is the classic interface. The new one needs the ui and lib folders beside AEV: use the zip from the release page, or the one-line install.' 'Info' }
         if ($Demo) { try { Invoke-Demo } catch { Show-Error $_ } }
         if ($SelfTest) { $script:SelfTestStart = [datetime]::Now; $script:SelfTestTimer.Start() }
     })

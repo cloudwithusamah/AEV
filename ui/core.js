@@ -2,6 +2,17 @@
    Plain JavaScript, no framework, no network: everything comes from the model the host sends. */
 'use strict';
 
+// AEV's engine writes "3 app(s)". People don't, so the interface reads the number and writes it properly.
+const VERB1 = { are: 'is', were: 'was', have: 'has', hold: 'holds', expose: 'exposes', expire: 'expires', forward: 'forwards', run: 'runs', report: 'reports', bypass: 'bypasses', look: 'looks', end: 'ends', activate: 'activates', need: 'needs', renew: 'renews', do: 'does' };
+function wordy(s) {
+  if (typeof s !== 'string' || !/\((s|es|ies)\)/.test(s)) return s; let one = false; s = s.replace(/\b(Microsoft|Office) 365\b/g, '$1 \u0001');
+  s = s.replace(/(^|[^\d.,:%/])((\d[\d,]*)(?:(?![.;:]\s)[^\d(]){0,60}?)([A-Za-z]+)\((s|es|ies)\)/g, (m, p, mid, n1, w, suf, at) => { const o = n1 === '1'; if (!at || at < 2) one = o; return p + mid + (o ? w : suf === 'ies' ? w.replace(/y$/, 'ies') : w + suf); });
+  s = s.replace(/([A-Za-z]+)\((s|es|ies)\)/g, (m, w, suf) => one ? w : suf === 'ies' ? w.replace(/y$/, 'ies') : w + suf);
+  if (one) s = s.replace(/^(1 .*?) (are|were|have|hold|expose|expire|forward|run|report|bypass|look|end|activate|need|renew|do)( or (renew|expire))?\b(?!-)/, (m, a, v, o, v2) => `${a} ${VERB1[v]}${o ? ` or ${VERB1[v2]}` : ''}`).replace(/ they /, ' it ');
+  return s.replace(/\u0001/g, '365');
+}
+function wordyAll(o) { if (Array.isArray(o)) { for (let i = 0; i < o.length; i++) { const v = o[i]; if (typeof v === 'string') { if (v.includes('(s)') || v.includes('es)')) o[i] = wordy(v); } else if (v && typeof v === 'object') wordyAll(v); } } else for (const k in o) { if (k === 'key' || k === 'Sets') continue; const v = o[k]; if (typeof v === 'string') { if (v.includes('(s)') || v.includes('es)')) o[k] = wordy(v); } else if (v && typeof v === 'object') wordyAll(v); } }
+
 // ---------------------------------------------------------------------------------------------
 // Icons (Fluent-style strokes, 24 x 24)
 // ---------------------------------------------------------------------------------------------
@@ -80,6 +91,12 @@ Object.assign(ICONS, {
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   flag: '<path d="M5 20.5V4.5M5 5h11l-2 4 2 4H5"/>',
+  star: '<path d="m12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z"/>',
+  swap: '<path d="M4 8.5h14M14.5 5 18 8.5 14.5 12M20 15.5H6M9.5 12 6 15.5 9.5 19"/>',
+  compare: '<rect x="4" y="4.5" width="6.5" height="15" rx="1.5"/><rect x="13.5" y="4.5" width="6.5" height="15" rx="1.5"/><path d="M6 9h2.5M15.5 9H18M15.5 12.5H18"/>',
+  net: '<circle cx="12" cy="12" r="2.6"/><circle cx="5" cy="5.5" r="1.8"/><circle cx="19" cy="6" r="1.8"/><circle cx="5.5" cy="18.5" r="1.8"/><circle cx="18.5" cy="18.5" r="1.8"/><path d="m10 10.2-3.6-3.4M14 10.3l3.6-3M10.2 13.9 6.9 17.2M13.9 13.9l3.3 3.3"/>',
+  grow: '<path d="M14 4.5h5.5V10M10 19.5H4.5V14M19 5l-6 6M5 19l6-6"/>', shrink: '<path d="M19.5 10H14V4.5M4.5 14H10v5.5M14 10l5.5-5.5M10 14l-5.5 5.5"/>',
+  minus: '<path d="M5 12h14"/>', pause: '<path d="M9 6v12M15 6v12"/>', chart: '<path d="M4.5 4.5v15h15"/><path d="m8 14.5 3.5-4 3 2.5 4.5-6"/>', columns: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14M14.5 5v14"/>',
   ticket: '<path d="M4 8.5V6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2.5a2.5 2.5 0 0 0 0 5V16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2.5a2.5 2.5 0 0 0 0-5Z"/>'
 });
 
@@ -160,25 +177,30 @@ const Tracker = {
 // Data index: sections by key; people, devices, apps and groups joined across sections; areas
 // ---------------------------------------------------------------------------------------------
 const AREAS = [
-  { id: 'identity', label: 'Identity', icon: 'people', areas: ['Identity', 'Users'], go: '#/people' },
-  { id: 'security', label: 'Security', icon: 'shield', areas: ['Security'], go: '#/insights' },
-  { id: 'devices', label: 'Devices', icon: 'device', areas: ['Devices'], go: '#/devices' },
-  { id: 'apps', label: 'Apps', icon: 'apps', areas: ['Apps'], go: '#/apps' },
-  { id: 'data', label: 'Data & sharing', icon: 'data', areas: ['Collaboration', 'Usage', 'Groups'], go: '#/data' },
-  { id: 'licences', label: 'Licences & cost', icon: 'licence', areas: ['Licences'], go: '#/licences' },
-  { id: 'azure', label: 'Azure & servers', icon: 'azure', areas: ['Azure', 'Servers'], go: '#/azure' },
-  { id: 'tenant', label: 'Tenant & health', icon: 'tenant', areas: ['Tenant', 'Service health', 'Service Health'], go: '#/tenant' }
+  { id: 'identity', label: 'People', short: 'People', icon: 'people', areas: ['Identity', 'Users'], go: '#/people' },
+  { id: 'security', label: 'Security', short: 'Security', icon: 'shield', areas: ['Security'], go: '#/access' },
+  { id: 'devices', label: 'Devices', short: 'Devices', icon: 'device', areas: ['Devices'], go: '#/devices' },
+  { id: 'apps', label: 'Apps', short: 'Apps', icon: 'apps', areas: ['Apps'], go: '#/apps' },
+  { id: 'data', label: 'Data and sharing', short: 'Data', icon: 'data', areas: ['Collaboration', 'Exchange', 'Usage', 'Groups'], go: '#/data' },
+  { id: 'licences', label: 'Licences and cost', short: 'Licences', icon: 'licence', areas: ['Licences'], go: '#/licences' },
+  { id: 'azure', label: 'Azure and servers', short: 'Azure', icon: 'azure', areas: ['Azure', 'Servers'], go: '#/azure' },
+  { id: 'tenant', label: 'Tenant and health', short: 'Tenant', icon: 'tenant', areas: ['Tenant', 'Service health', 'Service Health'], go: '#/tenant' }
 ];
 const Store = {
   d: null, sec: {}, page: {}, users: new Map(), devices: new Map(), apps: new Map(), groups: new Map(), findings: [],
   load(d) {
-    this.d = d; this.sec = {}; this.page = {};
+    this.d = d; this.sec = {}; this.page = {}; this._unusual = this._cov = this._roles = this._names = null; Lookup.clear(); Demo._g = null; Privacy.set = null;
+    // PowerShell writes a list of one as a bare value, so make the lists lists again
+    const cm = d.caModel; if (cm) { const L = v => v === null || v === undefined || v === '' ? [] : Array.isArray(v) ? v : typeof v === 'object' ? Object.values(v).filter(x => typeof x === 'string') : [v]; cm.Policies = [].concat(cm.Policies || []); cm.Users = [].concat(cm.Users || []); cm.Users.forEach(u => { u.Groups = L(u.Groups); u.Roles = L(u.Roles); }); cm.Policies.forEach(p => ['IncUsers', 'ExcUsers', 'IncGroups', 'ExcGroups', 'IncRoles', 'ExcRoles', 'Apps', 'ExcApps', 'Platforms', 'ExcPlatforms', 'ClientApps', 'Locations', 'ExcLocations', 'SignInRisk', 'UserRisk', 'Grant'].forEach(k => { p[k] = L(p[k]); })); }
+    wordyAll(d.pages); wordyAll(d.findings); wordyAll(d.overview);
     for (const p of d.pages || []) { this.page[p.name] = p; for (const s of p.sections || []) this.sec[s.key] = s; }
     Tracker.load(d);
     this.index();
   },
   rows(key) { const s = this.sec[key]; return s ? (s.rows || []) : []; },
   has(key) { const s = this.sec[key]; return !!(s && !s.error); },
+  byName(name) { if (!this._names) { this._names = new Map(); for (const u of this.users.values()) { const k = String(u.name || '').toLowerCase(); if (k && !this._names.has(k)) this._names.set(k, u); } } return this._names.get(String(name || '').toLowerCase()) || null; },
+  anyTile(title) { const o = this.overview(title); if (o) return o; for (const p of this.d.pages || []) { const t = (p.tiles || []).find(x => x.title === title); if (t) return t; } return null; },
   tile(page, title) { const p = this.page[page]; return p ? (p.tiles || []).find(t => t.title === title) || null : null; },
   overview(title) { return (this.d.overview || []).find(t => t.title === title) || null; },
   metric(key) { return (this.d.history || []).map(h => ({ date: h.Date, v: h.Metrics ? h.Metrics[key] : null })).filter(p => p.v !== null && p.v !== undefined && !isNaN(+p.v)); },
@@ -265,28 +287,30 @@ function frameworkTags(f) {
 const Routes = {};
 function route(name, fn) { Routes[name] = fn; }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
-function currentRoute() { const h = (location.hash || '#/today').slice(2); const [name, ...rest] = h.split('/'); return { name: name || 'today', arg: rest.map(decodeURIComponent).join('/') }; }
+const MOVED = { insights: a => ({ '': 'map/paths', paths: 'map/paths', whatif: 'access/whatif', gaps: 'access/coverage', signins: 'access', score: 'access/score' })[a || ''] || 'access', activity: () => 'config' };
+function currentRoute() { const h = (location.hash || '#/today').slice(2); let [name, ...rest] = h.split('/'); if (MOVED[name]) { history.replaceState(null, '', '#/' + MOVED[name](rest.join('/'))); return currentRoute(); } return { name: name || 'today', arg: rest.map(decodeURIComponent).join('/') }; }
 let lastRoute = '';
 function render(keepScroll) {
   if (!Store.d) return;
   const r = currentRoute(); const fn = Routes[r.name] || Routes.today;
+  Focus.drop(); clearInterval(TM.play); TM.play = null;
   const main = $('#main'); const top = main.scrollTop; const same = lastRoute === r.name + '/' + r.arg; lastRoute = r.name + '/' + r.arg;
   let html; try { html = fn(r.arg); } catch (e) { console.error(e); html = `<div class="empty">This page hit a problem: ${esc(e.message)}</div>`; }
   main.innerHTML = `<div class="page${same ? '' : ' enter'}">${html}</div>`;
-  hydrateIcons(main); bindPage(main);
+  hydrateIcons(main); bindPage(main); Focus.add(main); Peek.clear();
   main.scrollTop = (keepScroll || same) ? top : 0;
   markNav(r.name);
   const after = window.afterRender; window.afterRender = null; if (after) after(main);
 }
 function bindPage(root) {
-  $$('[data-go]', root).forEach(el => el.addEventListener('click', e => { if (e.target.closest('a[href],button') && e.target.closest('a[href],button') !== el) return; e.preventDefault(); go(el.dataset.go); }));
+  $$('[data-go]', root).forEach(el => el.addEventListener('click', e => { if (e.target.closest('a[href],button') && e.target.closest('a[href],button') !== el) return; e.preventDefault(); const s = specFromHash(el.dataset.go); if (s && !e.ctrlKey) return Peek.open(s, el); if (el.closest('#peek')) Peek.close(); go(el.dataset.go); }));
   $$('[data-host]', root).forEach(el => el.addEventListener('click', e => { e.stopPropagation(); const m = JSON.parse(el.dataset.host); const t = m.toast; delete m.toast; if (m.type === 'refresh') window._refreshing = true; Host.act(m, t); }));
   $$('[data-copy]', root).forEach(el => el.addEventListener('click', e => { e.stopPropagation(); try { navigator.clipboard.writeText(el.dataset.copy); } catch (x) { } toast('Copied to the clipboard'); }));
   $$('table.t[data-tbl]', root).forEach(t => Table.bind(t));
-  Chart.drawRunways(root);
+  Chart.drawRunways(root); reachable(root);
+  $$('li[data-go]', root).forEach(li => { li.setAttribute('tabindex', '0'); li.onkeydown = e => { if (e.key === 'Enter') li.click(); }; });
 }
 window.addEventListener('resize', debounce(() => Chart.drawRunways(), 150));
-document.addEventListener('click', e => { const g = e.target.closest && e.target.closest('.rw-svg [data-go]'); if (g) go(g.getAttribute('data-go')); });
 
 // ---------------------------------------------------------------------------------------------
 // Table: sort, filter, chips, row links, people and status formatting, progressive rendering
@@ -295,12 +319,12 @@ const Table = {
   defs: {}, seq: 0,
   html(rows, opt) {
     opt = opt || {};
-    const id = 't' + (++this.seq);
-    const cols = opt.cols || Object.keys(rows[0] || {}).filter(c => !c.startsWith('_'));
-    this.defs[id] = { rows, cols, opt, sort: opt.sort || null, dir: opt.dir || 1, q: '', chip: null, limit: opt.limit || 80 };
+    const id = 't' + (++this.seq); if (this.seq % 200 === 0) Object.keys(this.defs).forEach(k => { if (+k.slice(1) < this.seq - 600 && !$(`[data-tbl="${k}"]`)) delete this.defs[k]; });
+    const all = [...new Set(rows.slice(0, 50).flatMap(r => Object.keys(r)))].filter(c => !c.startsWith('_')); const base = (opt.cols || all).filter(c => all.includes(c) || !rows.length); const saved = opt.name && opt.tools !== false ? State.get('cols:' + opt.name, null) : null; const cols = saved && saved.length ? saved.filter(c => all.includes(c)) : base;
+    this.defs[id] = { rows, cols: cols.length ? cols : base, all, base, opt, sort: opt.sort || null, dir: opt.dir || 1, q: '', chip: null, limit: opt.limit || 80 };
     const chips = opt.chips ? opt.chips.map((c, i) => `<button class="chip" data-chip="${i}" data-for="${id}">${esc(c.label)} <span class="c">${rows.filter(c.test).length}</span></button>`).join('') : '';
-    const tools = opt.tools === false ? '' : `<div class="tt"><label class="filter">${icon('search', 15)}<input data-filter="${id}" placeholder="${esc(opt.placeholder || 'Filter')}" aria-label="Filter this table"></label>${chips}<span class="count" data-count="${id}"></span><button class="btn sm ghost" data-csv="${id}" title="Save as CSV">${icon('export', 15)} CSV</button></div>`;
-    return `<div class="panel">${tools}<div class="tbl-wrap" style="${opt.maxh ? 'max-height:' + opt.maxh + 'px' : ''}"><table class="t" data-tbl="${id}"><thead></thead><tbody></tbody></table></div><div class="tfoot" data-more="${id}" hidden></div></div>`;
+    const tools = opt.tools === false ? '' : `<div class="tt"><label class="filter">${icon('search', 15)}<input data-filter="${id}" placeholder="${esc(opt.placeholder || 'Filter')}" aria-label="Filter this table"></label>${chips}<span class="count" data-count="${id}"></span>${opt.name && all.length > 3 ? `<button class="btn sm ghost" data-colp="${id}" title="Choose columns">${icon('columns', 15)} Columns</button>` : ''}<button class="btn sm ghost" data-csv="${id}" title="Save as CSV">${icon('export', 15)} CSV</button></div>`;
+    return `<div class="panel">${tools}<div class="tbl-wrap" style="${opt.maxh === 0 ? 'max-height:none' : opt.maxh ? 'max-height:' + opt.maxh + 'px' : ''}"><table class="t" data-tbl="${id}"><thead></thead><tbody></tbody></table></div><div class="tfoot" data-more="${id}" hidden></div></div>`;
   },
   view(def) {
     let r = def.rows;
@@ -320,26 +344,39 @@ const Table = {
     if (/Percent$|Pct$/.test(c) && typeof v === 'number') return `<span class="mini-bar"><span class="b"><i style="width:${Math.min(100, v)}%"></i></span>${v}%</span>`;
     if (/^DaysLeft$/.test(c) && typeof v === 'number') return `<span class="tag t-${v < 0 ? 'red' : v <= 14 ? 'red' : v <= 30 ? 'amber' : 'grey'}">${v < 0 ? 'expired' : v + ' days'}</span>`;
     if (typeof v === 'number') return num(v);
+    if (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) return esc(fmtWhen(v));
+    if (/^(User|Admin|InvitedBy|Inviter|Who|By|Delegate)$/.test(c) && Store.users.has(String(v).toLowerCase()) && !def.opt.plain) { const u = Store.users.get(String(v).toLowerCase()); return `<span class="who" data-peek="user|${enc(u.upn)}">${avatar(u.name, 24)}${esc(c === 'UPN' ? v : u.name)}</span>`; }
     if (Array.isArray(v)) return esc(v.join(', '));
-    if ((c === 'Name' || c === 'Admin' || c === 'Principal' || c === 'Owner') && !def.opt.noAvatar && /^[A-Z][a-z]+ [A-Z]/.test(v)) return `<span class="who">${avatar(v, 22)}${esc(v)}</span>`;
+    if ((c === 'Name' || c === 'Admin' || c === 'Principal' || c === 'Owner') && !def.opt.noAvatar && /^[A-Z][a-z]+ [A-Z]/.test(v)) return `<span class="who">${avatar(v, 28)}${esc(v)}</span>`;
     return esc(v);
   },
   draw(t) {
     const id = t.dataset.tbl, def = this.defs[id]; if (!def) return;
-    const rows = this.view(def);
-    const label = c => (def.opt.labels && def.opt.labels[c]) || c.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\bUpn\b/i, 'UPN').replace(/ Gb$/, ' (GB)').replace(/^Days Left$/, 'Expires');
+    const rows = this.view(def); if (!def._ix) def._ix = new Map(def.rows.map((r, i) => [r, i]));
+    const label = c => (def.opt.labels && def.opt.labels[c]) || (c === 'DaysLeft' ? 'Expires' : words(c));
     const isNumCol = c => rows.slice(0, 20).some(r => typeof r[c] === 'number') && !/Percent$|Pct$|DaysLeft/.test(c);
     t.tHead.innerHTML = '<tr>' + def.cols.map(c => `<th scope="col" class="${isNumCol(c) ? 'r' : ''}" data-col="${esc(c)}" aria-sort="${def.sort === c ? (def.dir > 0 ? 'ascending' : 'descending') : 'none'}">${esc(label(c))}${def.sort === c ? `<span class="s">${def.dir > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('') + '</tr>';
     const shown = rows.slice(0, def.limit);
-    t.tBodies[0].innerHTML = shown.length ? shown.map(r => `<tr class="${def.opt.link ? 'go' : ''}" data-i="${def.rows.indexOf(r)}"${def.opt.link ? ' tabindex="0"' : ''}>` + def.cols.map(c => { const v = r[c]; const cls = (typeof v === 'number' && isNumCol(c) ? 'r' : '') + (typeof v === 'string' && v.length > 56 ? ' wrap' : ''); return `<td class="${cls}">${this.cell(def, r, c)}</td>`; }).join('') + '</tr>').join('') : `<tr><td colspan="${def.cols.length}"><div class="empty">${esc(def.opt.empty || 'Nothing here. That is usually good news.')}</div></td></tr>`;
+    t.tBodies[0].innerHTML = shown.length ? shown.map(r => `<tr class="go" data-i="${def._ix.get(r)}" tabindex="0">` + def.cols.map(c => { const v = r[c]; const cls = (typeof v === 'number' && isNumCol(c) ? 'r' : '') + (typeof v === 'string' && v.length > 56 ? ' wrap' : ''); return `<td class="${cls}">${this.cell(def, r, c)}</td>`; }).join('') + '</tr>').join('') : `<tr><td colspan="${def.cols.length}"><div class="empty">${esc(def.opt.empty || 'Nothing here. That is usually good news.')}</div></td></tr>`;
     const cnt = $(`[data-count="${id}"]`); if (cnt) cnt.textContent = rows.length === def.rows.length ? plural(def.rows.length, 'row') : `${num(rows.length)} of ${num(def.rows.length)}`;
     const more = $(`[data-more="${id}"]`);
     if (more) { more.hidden = rows.length <= def.limit; more.innerHTML = `Showing ${num(shown.length)} of ${num(rows.length)} <button class="btn sm" data-moreb="${id}">Show ${num(Math.min(250, rows.length - shown.length))} more</button>`; const b = $(`[data-moreb="${id}"]`); if (b) b.onclick = () => { def.limit += 250; this.draw(t); }; }
     $$('th', t).forEach(th => th.onclick = () => { const c = th.dataset.col; if (def.sort === c) def.dir = -def.dir; else { def.sort = c; def.dir = isNumCol(c) ? -1 : 1; } this.draw(t); });
-    if (def.opt.link) $$('tbody tr[data-i]', t).forEach(tr => { const open = () => go(def.opt.link(def.rows[+tr.dataset.i])); tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(); }; });
+    $$('tbody tr[data-i]', t).forEach(tr => { const open = e => { if (e.target.closest && e.target.closest('a[href],button,[data-peek]')) return; Peek.open(this.spec(def, def.rows[+tr.dataset.i]), tr); }; tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(e); }; });
+  },
+  // What a row opens: the person, device, app or group it is about, or the row itself with every field
+  spec(def, r) {
+    if (def.opt.peek) return def.opt.peek(r); if (def.opt.link) { const s = specFromHash(def.opt.link(r)); if (s) return s; } const k = def.opt.key || def.opt.name;
+    const own = { Users: 'UPN', MfaUsers: 'UPN', Devices: 'Device', NotInDefender: 'Device', AppRegistrations: 'App', Groups: 'Name', TeamsList: 'Team', CaPolicies: 'Policy' }[k];
+    if (own && r[own]) { const e = k === 'CaPolicies' ? 'policy|' + enc(r.Policy) : entityFor(own === 'UPN' ? 'User' : own, r[own]); if (e) return e; } if (k === 'ConfigChanges' && r.When) return 'change|' + enc(r.When + r.Name); if (k === 'MessageCentre' && r.Id) return 'message|' + enc(r.Id); if (k === 'HealthChecks') { const f = Store.findings.find(x => x.finding === r.Finding); if (f) return 'finding|' + f.id; } if (k === 'SignInCountries') return 'country|' + r.Country;
+    return Peek.row(r, k, def.opt);
+  },
+  picker(id) {
+    const def = this.defs[id], t = $(`[data-tbl="${id}"]`); Dialog.open(`<h3>Choose columns</h3><p>Tick what you want to see. AEV remembers it for this list.</p><div class="colpick">${def.all.map(c => `<label><input type="checkbox" value="${esc(c)}"${def.cols.includes(c) ? ' checked' : ''}> ${esc(words(c))}</label>`).join('')}</div><div class="btns"><button class="btn" data-r>Put it back</button><button class="btn primary" data-ok>Done</button></div>`, d => { const ap = cs => { def.cols = cs; State.set('cols:' + def.opt.name, cs === def.base ? null : cs); this.draw(t); Dialog.close(); }; $('[data-r]', d).onclick = () => ap(def.base); $('[data-ok]', d).onclick = () => { const cs = $$('input:checked', d).map(i => i.value); if (!cs.length) return toast('Keep at least one column', true); ap(def.cols.filter(c => cs.includes(c)).concat(cs.filter(c => !def.cols.includes(c)))); }; });
   },
   bind(t) {
-    const id = t.dataset.tbl, def = this.defs[id];
+    const id = t.dataset.tbl, def = this.defs[id]; if (!def) return;
+    const cp = $(`[data-colp="${id}"]`); if (cp) cp.onclick = () => this.picker(id);
     const inp = $(`[data-filter="${id}"]`); if (inp) inp.oninput = debounce(() => { def.q = inp.value; this.draw(t); }, 120);
     $$(`[data-for="${id}"]`).forEach(ch => ch.onclick = () => { const i = +ch.dataset.chip; def.chip = def.chip === i ? null : i; $$(`[data-for="${id}"]`).forEach(x => x.classList.toggle('on', +x.dataset.chip === def.chip)); this.draw(t); });
     const csv = $(`[data-csv="${id}"]`); if (csv) csv.onclick = () => { const rows = this.view(def); const q = v => '"' + String(v == null ? '' : (Array.isArray(v) ? v.join('; ') : v)).replace(/"/g, '""') + '"'; const text = [def.cols.join(',')].concat(rows.map(r => def.cols.map(c => q(r[c])).join(','))).join('\r\n'); Host.act({ type: 'saveFile', name: (def.opt.name || 'aev') + '.csv', text }, `CSV with ${plural(rows.length, 'row')} is ready to save`); };
@@ -349,7 +386,7 @@ const Table = {
 function section(key, opt) {
   opt = opt || {}; const s = Store.sec[key]; if (!s) return '';
   const gap = s.error ? `<div class="gapnote">${icon('alert', 15)} Not available: ${esc(String(s.error).split('\n')[0].replace(/^[^-]+- /, ''))}. <a href="#/permissions">Permissions</a></div>` : '';
-  return `<div class="sec-title"><h2>${esc(opt.title || s.title)}</h2>${opt.sub ? `<span class="sub">${esc(opt.sub)}</span>` : ''}</div>${opt.desc !== false && (opt.desc || s.description) ? `<p class="sec-desc">${esc(opt.desc || s.description)}</p>` : ''}${gap}${Table.html(opt.rows || s.rows || [], Object.assign({ name: key }, opt))}`;
+  return `<div class="sec-title"><h2>${esc(opt.title || s.title)}</h2>${opt.sub ? `<span class="sub">${esc(opt.sub)}</span>` : ''}</div>${opt.desc !== false && (opt.desc || s.description) ? `<p class="sec-desc">${esc(opt.desc || s.description)}</p>` : ''}${gap}${Table.html(opt.rows || s.rows || [], Object.assign({ name: key, key }, opt))}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -363,7 +400,7 @@ const Chart = {
     return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" aria-hidden="true"><path d="${d}" stroke="${colour || 'var(--accent)'}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   },
   line(series, opt) {
-    opt = opt || {}; const W = opt.w || 640, H = opt.h || 200, L = 36, R = 12, T = 10, B = 24;
+    opt = opt || {}; const W = opt.w || 640, H = opt.h || 200, L = opt.fmt ? 62 : 36, R = 12, T = 10, B = 24;
     const all = series.flatMap(s => s.pts.map(p => +p.v)); if (!all.length) return '<div class="empty">No history yet. Trends appear after the second refresh.</div>';
     let mn = opt.min !== undefined ? opt.min : Math.min(...all), mx = opt.max !== undefined ? opt.max : Math.max(...all); if (mx === mn) { mx += 1; mn -= 1; }
     const pad = (mx - mn) * .08; if (opt.min === undefined) mn -= pad; if (opt.max === undefined) mx += pad;
@@ -382,7 +419,7 @@ const Chart = {
   },
   hbars(items, opt) {
     opt = opt || {}; const mx = opt.max || Math.max(1, ...items.map(i => i.segs ? i.segs.reduce((a, s) => a + s.v, 0) : (+i.v || 0)));
-    return `<div class="hbars" style="--lw:${opt.lw || 150}px">${items.map(i => { const segs = i.segs || [{ v: +i.v || 0, c: i.colour || 'var(--accent)' }]; return `<div class="hb"${i.go ? ` data-go="${i.go}" style="cursor:pointer"` : ''}><span title="${esc(i.label)}">${esc(i.label)}</span><span class="track">${segs.map(s => `<i style="width:${(s.v / mx * 100).toFixed(2)}%;background:${s.c}"></i>`).join('')}</span><span class="v">${esc(i.text !== undefined ? i.text : num(i.v))}</span></div>`; }).join('')}</div>`;
+    return `<div class="hbars" style="--lw:${opt.lw || 150}px">${items.map(i => { const segs = i.segs || [{ v: +i.v || 0, c: i.colour || 'var(--accent)' }]; const pk1 = i.peek || Peek.reg(() => ({ title: i.label, icon: 'chart', sub: esc(i.text !== undefined ? i.text : num(i.v)), body: `<p class="pk-say">${esc(i.label)}: ${esc(i.text !== undefined ? i.text : num(i.v))}.</p>` + lines(items.map(x => ({ t: x.label, d: x.text !== undefined ? x.text : num(x.v), dot: x === i ? 'warn' : 'na' }))) })); return `<div class="hb" data-peek="${esc(pk1)}"><span title="${esc(i.label)}">${esc(i.label)}</span><span class="track">${segs.map(s => `<i style="width:${(s.v / mx * 100).toFixed(2)}%;background:${s.c}"></i>`).join('')}</span><span class="v">${esc(i.text !== undefined ? i.text : num(i.v))}</span></div>`; }).join('')}</div>`;
   },
   stack(parts) { const t = parts.reduce((a, p) => a + p.v, 0) || 1; return `<div class="stack">${parts.map(p => `<i style="width:${p.v / t * 100}%;background:${p.c}" title="${esc(p.t || '')}"></i>`).join('')}</div>`; },
   // Runway: things that expire, placed on a time axis from 14 days ago to `days` ahead
@@ -399,7 +436,7 @@ const Chart = {
     g += `<rect x="${L}" y="${axis - 50}" width="${X(0) - L}" height="50" fill="var(--red-soft)" opacity=".7"/><text x="${L + 4}" y="${axis - 38}">expired</text>`;
     g += `<line x1="${X(0)}" x2="${X(0)}" y1="${axis - 54}" y2="${axis + 4}" stroke="var(--accent)" stroke-width="1.5"/>`;
     const lanes = []; const placed = items.slice().sort((a, b) => a.d - b.d).map(it => { const x = X(it.d); let lane = 0; while (lanes[lane] !== undefined && x - lanes[lane] < 14) lane++; lanes[lane] = x; return Object.assign({ x, lane: Math.min(lane, 3) }, it); });
-    g += placed.map(p => { const y = axis - 10 - p.lane * 12; const c = p.d < 0 ? 'var(--s-bad)' : p.d <= 14 ? 'var(--s-bad)' : p.d <= 30 ? 'var(--s-warn)' : 'var(--slate)'; return `<g${p.go ? ` data-go="${p.go}" style="cursor:pointer"` : ''}><title>${esc(p.t)} · ${esc(p.k)} · ${esc(daysText(p.d))}</title><line x1="${p.x}" x2="${p.x}" y1="${y}" y2="${axis}" stroke="${c}" stroke-width="1.2" opacity=".5"/><circle cx="${p.x}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="2"/></g>`; }).join('');
+    g += placed.map(p => { const y = axis - 10 - p.lane * 12; const c = p.d < 0 ? 'var(--s-bad)' : p.d <= 14 ? 'var(--s-bad)' : p.d <= 30 ? 'var(--s-warn)' : 'var(--slate)'; return `<g class="mk"${p.peek ? ` data-peek="${esc(p.peek)}"` : ''}><title>${esc(p.t)} · ${esc(p.k)} · ${esc(daysText(p.d))}</title><line x1="${p.x}" x2="${p.x}" y1="${y}" y2="${axis}" stroke="${c}" stroke-width="1.2" opacity=".5"/><circle cx="${p.x}" cy="${y}" r="5" fill="${c}" stroke="var(--panel)" stroke-width="2"/></g>`; }).join('');
     return `<svg class="rw-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${items.length} items expiring over the next ${days} days">${g}</svg>`;
   },
   funnel(steps) {
@@ -409,7 +446,7 @@ const Chart = {
   }
 };
 function kpiStrip(items) {
-  return `<div class="kpis">${items.filter(Boolean).map(k => { const series = k.metric ? Store.metric(k.metric) : []; let delta = ''; if (series.length > 1 && k.showDelta !== false) { const a = +series[series.length - 2].v, b = +series[series.length - 1].v; const d = Math.round((b - a) * 10) / 10; const good = k.lowerIsBetter ? d < 0 : d > 0; delta = (d === 0 ? '<span class="delta flat">No change</span>' : `<span class="delta ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${num(d)}</span>`) + (k.detail ? ' · ' : ''); } const tag = k.go ? 'a' : 'div'; return `<${tag} class="kpi" ${k.go ? `href="${k.go}"` : ''}><div class="l"><span class="sd ${k.state || 'na'}"></span>${esc(k.label)}</div><div class="v">${esc(k.value)}</div><div class="d">${delta}${esc(k.detail || '')}</div>${Chart.spark(series, k.sparkColour)}</${tag}>`; }).join('')}</div>`;
+  return `<div class="kpis">${items.filter(Boolean).map(k => { const series = k.metric ? Store.metric(k.metric) : []; let delta = ''; if (series.length > 1 && k.showDelta !== false) { const a = +series[series.length - 2].v, b = +series[series.length - 1].v; const d = Math.round((b - a) * 10) / 10; const good = k.lowerIsBetter ? d < 0 : d > 0; delta = (d === 0 ? '<span class="delta flat">No change</span>' : `<span class="delta ${good ? 'up' : 'down'}">${d > 0 ? '+' : ''}${num(d)}</span>`) + (k.detail ? ' · ' : ''); } const sp = k.peek || (Store.anyTile(k.label) ? 'tile|' + enc(k.label + (k.metric ? '~' + k.metric : '')) : Peek.reg(() => ({ title: String(k.value), icon: 'chart', sub: esc(k.label), body: `<p class="pk-say">${esc(k.detail || '')}</p>` }))); return `<button class="kpi" data-peek="${esc(sp)}"><span class="l"><span class="sd ${k.state || 'na'}"></span>${esc(k.label)}</span><span class="v">${esc(k.value)}</span><span class="d">${delta}${esc(k.detail || '')}</span>${Chart.spark(series, k.sparkColour)}</button>`; }).join('')}</div>`;
 }
 function tidyMoney(v) { return typeof v === 'string' ? v.replace(/^GBP\s?/, '£').replace(/^USD\s?/, '$').replace(/^EUR\s?/, '€').replace(/\bGBP\s?(?=\d)/g, '£') : v; }
 function kpiFromTile(t, extra) { if (!t) return null; return Object.assign({ label: t.title || t.Title, value: tidyMoney(t.value !== undefined ? t.value : t.Value), detail: tidyMoney(t.detail !== undefined ? t.detail : t.Sub), state: ({ good: 'good', warn: 'warn', bad: 'bad', info: 'info', na: 'na' })[t.state || t.State] || 'na' }, extra || {}); }
@@ -430,11 +467,12 @@ const Palette = {
       c = 0; for (const d of Store.devices.values()) { if (c >= 4) break; if ((d.name + ' ' + d.device.User + ' ' + d.device.Model + ' ' + d.device.Serial).toLowerCase().includes(ql)) { add('Devices', 'device', d.name, d.device.Model + ' · ' + d.device.User, '#/device/' + encodeURIComponent(d.name)); c++; } }
       c = 0; for (const a of Store.apps.values()) { if (c >= 4) break; if (a.name.toLowerCase().includes(ql)) { add('Apps', 'apps', a.name, a.reg ? 'App registration' : 'Enterprise app', '#/app/' + encodeURIComponent(a.name)); c++; } }
       c = 0; for (const g of Store.groups.values()) { if (c >= 4) break; if (g.name.toLowerCase().includes(ql)) { add('Groups', 'groups', g.name, g.group.Type, '#/group/' + encodeURIComponent(g.name)); c++; } }
-      c = 0; for (const p of ((Store.d.caModel && Store.d.caModel.Policies) || [])) { if (c >= 3) break; if (p.Name.toLowerCase().includes(ql)) { add('Conditional Access', 'shield', p.Name, p.State, '#/insights/whatif'); c++; } }
+      c = 0; for (const p of ((Store.d.caModel && Store.d.caModel.Policies) || [])) { if (c >= 3) break; if (p.Name.toLowerCase().includes(ql)) { add('Conditional Access', 'shield', p.Name, p.State, '#/access/impact/' + enc(p.Name)); c++; } }
       c = 0; for (const f of Store.findings) { if (c >= 5) break; if ((f.finding + ' ' + f.detail).toLowerCase().includes(ql)) { add('Fix list', 'fix', f.finding, f.severity + ' · ' + f.area, '#/fix/' + f.id); c++; } }
       c = 0; for (const t of TOOLS) { if (c >= 4) break; if ((t.name + ' ' + t.desc + ' ' + t.slug).toLowerCase().includes(ql)) { add('Toolbox', 'tools', t.name, t.desc, '#/tool/' + t.slug); c++; } }
     }
-    const cmds = [['Refresh the estate', 'refresh', { type: 'refresh' }], ['Export a report', 'export', null, '#/reports'], ['Switch light or dark', 'theme', 'theme'], ['Settings', 'settings', null, '#/settings'], ['Check permissions', 'key', null, '#/permissions'], ['Conditional Access What If', 'shield', null, '#/insights/whatif']];
+    if (ql && ql.split(' ').length > 1) { const r = ask(q); if (r && r.conds.length) out.unshift({ grp: 'Answer', ic: 'search', label: r.title, sub: 'Read as: ' + [r.set.nouns || r.set.noun + 's'].concat(r.conds).join(', '), hash: '#/ask/' + enc(q.trim()) }); else if (ql.length > 6) out.push({ grp: 'Ask', ic: 'search', label: `Ask "${q.trim()}"`, sub: 'Works it out from the tenant', hash: '#/ask/' + enc(q.trim()) }); }
+    const cmds = [['Hide or show names', 'eye', 'privacy'], ['Present a board', 'tv', null, '#/boards'], ['Share a snapshot', 'export', 'snapshot'], ['Refresh the estate', 'refresh', { type: 'refresh' }], ['Export a report', 'export', null, '#/reports'], ['Switch light or dark', 'theme', 'theme'], ['Settings', 'settings', null, '#/settings'], ['Check permissions', 'key', null, '#/permissions'], ['Conditional Access What If', 'shield', null, '#/access/whatif']];
     for (const c of cmds) if (!ql || c[0].toLowerCase().includes(ql)) out.push({ grp: 'Commands', ic: c[1], label: c[0], sub: '', cmd: c[2], hash: c[3] });
     return out.slice(0, 50);
   },
@@ -444,38 +482,41 @@ const Palette = {
     $('#palRes').innerHTML = this.cur.map((it, i) => { const h = it.grp !== grp ? `<div class="grp">${esc(it.grp)}</div>` : ''; grp = it.grp; return `${h}<div class="it ${i === 0 ? 'sel' : ''}" data-i="${i}" role="option"><span class="ic">${icon(it.ic, 15)}</span><span>${esc(it.label)}</span><small>${esc(it.sub)}</small></div>`; }).join('') || '<div class="empty">Nothing matches. Try a name, a UPN, a device or an error.</div>';
     $$('#palRes .it').forEach(el => el.onclick = () => this.run(+el.dataset.i));
   },
-  run(i) { const it = this.cur[i]; if (!it) return; this.close(); if (it.cmd === 'theme') toggleTheme(); else if (it.cmd) Host.act(it.cmd, 'Refreshing'); else if (it.hash) go(it.hash); },
+  run(i) { const it = this.cur[i]; if (!it) return; this.close(); if (it.cmd === 'theme') toggleTheme(); else if (it.cmd === 'privacy') Privacy.toggle(); else if (it.cmd === 'snapshot') snapshotDialog(); else if (it.cmd) Host.act(it.cmd, 'Refreshing'); else if (it.hash) { const s = specFromHash(it.hash); if (s) Peek.open(s); else go(it.hash); } },
   key(e) { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.sel = Math.max(0, Math.min(this.cur.length - 1, this.sel + (e.key === 'ArrowDown' ? 1 : -1))); $$('#palRes .it').forEach((el, i) => el.classList.toggle('sel', i === this.sel)); const s = $('#palRes .it.sel'); if (s) s.scrollIntoView({ block: 'nearest' }); } else if (e.key === 'Enter') this.run(this.sel); else if (e.key === 'Escape') this.close(); }
 };
 function attentionItems() {
   const out = [];
-  for (const c of Store.rows('Changes')) if (c.Impact === 'Worse' || c.Impact === 'Review') out.push({ ic: c.Impact === 'Worse' ? 'alert' : 'eye', cls: c.Impact === 'Worse' ? 'red' : 'amber', t: c.Change, d: c.Detail || `${c.From} to ${c.To}`, go: '#/changes' });
-  for (const e of expiringItems()) if (e.d <= 14) out.push({ ic: e.ic, cls: e.d < 0 || e.d <= 7 ? 'red' : 'amber', t: `${e.t}: ${e.d < 0 ? 'expired ' + daysText(e.d) : 'expires ' + daysText(e.d)}`, d: e.k, go: e.go });
+  for (const c of Store.rows('Changes')) if (c.Impact === 'Worse' || c.Impact === 'Review') out.push({ ic: c.Impact === 'Worse' ? 'alert' : 'eye', cls: c.Impact === 'Worse' ? 'red' : 'amber', t: c.Change, d: c.Detail || `${c.From} to ${c.To}`, peek: Peek.row(c, 'Changes') });
+  for (const e of expiringItems()) if (e.d <= 14) out.push({ ic: e.ic, cls: e.d < 0 || e.d <= 7 ? 'red' : 'amber', t: `${e.t}: ${e.d < 0 ? 'expired ' + daysText(e.d) : 'expires ' + daysText(e.d)}`, d: e.k, peek: e.peek });
   return out;
 }
 const Notif = {
-  toggle() { const n = $('#notif'); if (n.classList.contains('on')) { n.classList.remove('on'); return; } closeFloating(); const items = attentionItems(); n.innerHTML = `<div class="ph"><h3>Needs your attention</h3><span class="faint" style="font-size:12px">${items.length}</span></div><ul>${items.map((it, i) => `<li data-i="${i}"><span class="ico ${it.cls}">${icon(it.ic, 15)}</span><div><div>${esc(it.t)}</div><div class="t2">${esc(it.d)}</div></div></li>`).join('') || '<div class="empty">Nothing new since the last refresh</div>'}</ul>`; $$('#notif li').forEach(li => li.onclick = () => { n.classList.remove('on'); go(items[+li.dataset.i].go); }); n.classList.add('on'); }
+  toggle() { const n = $('#notif'); if (n.classList.contains('on')) { n.classList.remove('on'); return; } closeFloating(); const items = attentionItems(); n.innerHTML = `<div class="ph"><h3>Needs your attention</h3><span class="faint" style="font-size:12px">${items.length}</span></div><ul>${items.map((it, i) => `<li data-i="${i}"><span class="ico ${it.cls}">${icon(it.ic, 15)}</span><div><div>${esc(it.t)}</div><div class="t2">${esc(it.d)}</div></div></li>`).join('') || '<div class="empty">Nothing new since the last refresh</div>'}</ul>`; $$('#notif li').forEach(li => li.onclick = () => { n.classList.remove('on'); Peek.open(items[+li.dataset.i].peek); }); n.classList.add('on'); }
 };
 function closeFloating() { $('#notif').classList.remove('on'); Palette.close(); Dialog.close(); }
 const Dialog = {
   open(html, bind) { const d = $('#dialog'); d.innerHTML = html; hydrateIcons(d); $('#scrim').classList.add('on'); d.classList.add('on'); if (bind) bind(d); const f = d.querySelector('input,textarea,select,button'); if (f) f.focus(); },
   close() { const d = $('#dialog'); if (d) d.classList.remove('on'); if (!$('#palette').classList.contains('on')) $('#scrim').classList.remove('on'); }
 };
+const THEMES = ['light', 'dark', 'black', 'contrast'];
 function toggleTheme(force) {
-  const t = force || (document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
-  document.documentElement.dataset.theme = t; try { localStorage.setItem('aev2:theme', t); } catch (e) { }
-  const f = $('#toolFrame'); if (f) try { f.contentDocument.documentElement.dataset.theme = t; } catch (e) { }
-  Host.send({ type: 'theme', theme: t });
+  const el = document.documentElement; const cur = el.dataset.look || el.dataset.theme || 'light'; const t = THEMES.includes(force) ? force : cur === 'light' ? 'dark' : 'light'; const base = t === 'light' ? 'light' : 'dark';
+  el.dataset.theme = base; el.dataset.look = t; try { localStorage.setItem('aev2:theme', t); } catch (e) { }
+  const f = $('#toolFrame'); if (f) try { f.contentDocument.documentElement.dataset.theme = base; } catch (e) { }
+  Host.send({ type: 'theme', theme: base, look: t });
 }
+const ACCENTS = { Blue: null, Teal: ['#0B6F7A', '#43C6D3'], Purple: ['#6A3BC0', '#B695FF'], Green: ['#17764A', '#63D197'], Pink: ['#B02A6B', '#FF8CC0'], Orange: ['#A34A00', '#FFAA5C'] };
+function setAccent(name) { const a = ACCENTS[name]; const r = document.documentElement.style; ['--accent-l', '--accent-d'].forEach((k, i) => { if (a) r.setProperty(k, a[i]); else r.removeProperty(k); }); document.documentElement.classList.toggle('accented', !!a); try { localStorage.setItem('aev2:accent', name); } catch (e) { } }
 
 // Everything that expires soon, across Apple tokens, app secrets, SAML certificates and subscriptions
 function expiringItems(limit) {
   const out = []; limit = limit || 60;
-  for (const a of Store.rows('AppleTokens')) if (a.DaysLeft !== null && a.DaysLeft <= limit) out.push({ d: a.DaysLeft, t: a.Token, k: a.Type, ic: 'apple', go: '#/devices/apple' });
-  for (const c of Store.rows('AppCredentials')) if (c.DaysLeft !== null && c.DaysLeft >= -14 && c.DaysLeft <= limit) out.push({ d: c.DaysLeft, t: c.App, k: `App ${String(c.Type).toLowerCase()}`, ic: 'key', go: '#/app/' + encodeURIComponent(c.App) });
-  for (const s of Store.rows('SamlCertificates')) if (s.DaysLeft !== null && s.DaysLeft >= -14 && s.DaysLeft <= limit) out.push({ d: s.DaysLeft, t: s.App, k: 'SAML signing certificate', ic: 'lock', go: '#/app/' + encodeURIComponent(s.App) });
-  for (const r of Store.rows('Renewals')) if (r.DaysLeft !== null && r.DaysLeft <= limit) out.push({ d: r.DaysLeft, t: r.Subscription, k: r.Trial ? 'Trial ends' : r.Status === 'Enabled' ? 'Renews or expires' : 'In grace period', ic: 'calendar', go: '#/licences/renewals' });
-  for (const s of Store.rows('AzKeyVaultItems')) if (s.DaysLeft !== null && s.DaysLeft !== undefined && s.DaysLeft >= -14 && s.DaysLeft <= limit) out.push({ d: s.DaysLeft, t: s.Name || s.Vault, k: `Key Vault ${String(s.Kind || 'item').toLowerCase()} in ${s.Vault}`, ic: 'key', go: '#/azure/keyvault' });
-  for (const c of Store.rows('AzCommitments')) if (c.DaysLeft !== null && c.DaysLeft !== undefined && c.DaysLeft >= 0 && c.DaysLeft <= limit) out.push({ d: c.DaysLeft, t: c.Name, k: `${c.Kind} ends`, ic: 'azure', go: '#/azure/cost' });
+  for (const a of Store.rows('AppleTokens')) if (a.DaysLeft !== null && a.DaysLeft <= limit) out.push({ d: a.DaysLeft, t: a.Token, k: a.Type, ic: 'apple', peek: Peek.row(a, 'AppleTokens') });
+  for (const c of Store.rows('AppCredentials')) if (c.DaysLeft !== null && c.DaysLeft >= -14 && c.DaysLeft <= limit) out.push({ d: c.DaysLeft, t: c.App, k: `App ${String(c.Type).toLowerCase()}`, ic: 'key', peek: 'app|' + enc(c.App) });
+  for (const s of Store.rows('SamlCertificates')) if (s.DaysLeft !== null && s.DaysLeft >= -14 && s.DaysLeft <= limit) out.push({ d: s.DaysLeft, t: s.App, k: 'SAML signing certificate', ic: 'lock', peek: 'app|' + enc(s.App) });
+  for (const r of Store.rows('Renewals')) if (r.DaysLeft !== null && r.DaysLeft <= limit) out.push({ d: r.DaysLeft, t: r.Subscription, k: r.Trial ? 'Trial ends' : r.Status === 'Enabled' ? 'Renews or expires' : 'In grace period', ic: 'calendar', peek: Peek.row(r, 'Renewals') });
+  for (const s of Store.rows('AzKeyVaultItems')) if (s.DaysLeft !== null && s.DaysLeft !== undefined && s.DaysLeft >= -14 && s.DaysLeft <= limit) out.push({ d: s.DaysLeft, t: s.Name || s.Vault, k: `Key Vault ${String(s.Kind || 'item').toLowerCase()} in ${s.Vault}`, ic: 'key', peek: Peek.row(s, 'AzKeyVaultItems') });
+  for (const c of Store.rows('AzCommitments')) if (c.DaysLeft !== null && c.DaysLeft !== undefined && c.DaysLeft >= 0 && c.DaysLeft <= limit) out.push({ d: c.DaysLeft, t: c.Name, k: `${c.Kind} ends`, ic: 'azure', peek: Peek.row(c, 'AzCommitments') });
   return out.sort((a, b) => a.d - b.d);
 }

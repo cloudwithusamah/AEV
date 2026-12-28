@@ -66,7 +66,8 @@ foreach ($h in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.H
         elseif ($v -match '^\$' -and "$($h.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text })" -match 'Uri') {
             # fine only in a helper that refuses anything but Get and Post
             $f = $h.Parent; while ($f -and $f -isnot [Management.Automation.Language.FunctionDefinitionAst]) { $f = $f.Parent }
-            if ($f -and $f.Extent.Text -match "ValidateSet\('Get', 'Post'\)\]\[string\]\$Method") { continue } & $fail $h "a request is built with a method in a variable ($v), so it can't be checked" }
+            if ($f -and $f.Extent.Text.Contains("[ValidateSet('Get', 'Post')][string]" + '$Method')) { continue }
+            & $fail $h "a request is built with a method in a variable ($v), so it can't be checked" }
     }
 }
 foreach ($t in $tokens) { if ($t.Kind -eq 'StringLiteral' -and $t.Value -match '^[A-Za-z.]+\.(ReadWrite|FullControl|PrivilegedOperations|Manage|EnableDisableAccount|RevokeSessions)(\.[A-Za-z]+)*$') {
