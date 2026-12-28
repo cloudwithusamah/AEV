@@ -316,15 +316,8 @@ $Scopes = @(
     'ConsentRequest.Read.All'
     'AccessReview.Read.All'
 )
-# Write scopes, asked for one at a time and only when an admin turns actions on and runs one.
-# AEV never requests them at sign-in, so a read-only install never holds them.
-$ActionScopes = [ordered]@{
-    block = 'User.EnableDisableAccount.All'; unblock = 'User.EnableDisableAccount.All'; revoke = 'User.RevokeSessions.All'
-    resetMfa = 'UserAuthenticationMethod.ReadWrite.All'; tap = 'UserAuthenticationMethod.ReadWrite.All'
-    removeLicences = 'LicenseAssignment.ReadWrite.All'; removeGroups = 'GroupMember.ReadWrite.All'
-    retire = 'DeviceManagementManagedDevices.PrivilegedOperations.All'; wipe = 'DeviceManagementManagedDevices.PrivilegedOperations.All'; sync = 'DeviceManagementManagedDevices.PrivilegedOperations.All'
-    removeSecret = 'Application.ReadWrite.All'; caTemplate = 'Policy.ReadWrite.ConditionalAccess'
-}
+# Read-only by design: every scope AEV asks for reads. tests\Test-ReadOnly.ps1 fails the build if a
+# write permission, or a call that could change a tenant, is ever added.
 # MailboxSettings.Read is only useful app-only (Graph lets a delegated sign-in read just your own
 # inbox rules), so it's never requested at an interactive sign-in. Grant it as an application permission.
 $AppOnlyScopes = @('MailboxSettings.Read')
@@ -368,7 +361,6 @@ $PluginDir    = Join-Path $SettingsDir 'checks'
 $SettingsPath = Join-Path $SettingsDir 'settings.json'
 $script:Settings = [ordered]@{
     Theme                = 'System'
-    ActionsEnabled       = $false
     InactiveDays         = 90
     StaleDeviceDays      = 30
     CredentialExpiryDays = 60
@@ -732,7 +724,7 @@ $CollectorScript = {
 
     # ---- helpers ------------------------------------------------------------------------------
     function Invoke-Graph {
-        param([string]$Path, [switch]$All, [int]$Max = 0, [switch]$Advanced, [string]$Method = 'Get', $Body = $null)
+        param([string]$Path, [switch]$All, [int]$Max = 0, [switch]$Advanced, [ValidateSet('Get', 'Post')][string]$Method = 'Get', $Body = $null)
         $uri = if ($Path -like 'https://*') { $Path } else { "$base/$Path" }
         if ($cfg.Demo) {
             $dr = Get-DemoGraph $Path $Method $Body
@@ -1108,8 +1100,11 @@ $CollectorScript = {
         $apps2 = @('Office 365 Exchange Online', 'Microsoft Teams', 'Office 365 SharePoint Online', 'OfficeHome', 'Microsoft Edge', 'Windows Sign In', 'Microsoft 365 Copilot')
         $active = @($D.Users | Where-Object { $_.accountEnabled -and $_.userType -eq 'Member' })
         $sis = New-Object System.Collections.Generic.List[object]
+        $officeCountry = @{ Dublin = 'IE'; Singapore = 'SG'; Dubai = 'AE'; Paris = 'FR'; 'New York' = 'US' }
         for ($n = 0; $n -lt 3200; $n++) {
             $u = Pick $active
+            $home_ = $officeCountry["$($u.officeLocation)"]; if (-not $home_) { $home_ = 'GB' }
+            $ctry = if (Chance 0.004) { Pick $countries } else { $home_ }
             $day = $rng.Next(7)
             $hour = if (Chance 0.86) { 7 + $rng.Next(12) } else { $rng.Next(24) }
             $dow = $now.AddDays(-$day).DayOfWeek
@@ -1117,7 +1112,7 @@ $CollectorScript = {
             $t = $now.Date.AddDays(-$day).AddHours($hour).AddMinutes($rng.Next(60))
             if ($t -gt $now) { $t = $now.AddMinutes(-$rng.Next(600)) }
             $fail = Chance 0.04
-            $sis.Add([pscustomobject]@{ createdDateTime = $t.ToString('o'); userPrincipalName = $u.userPrincipalName; userDisplayName = $u.displayName; appDisplayName = (Pick $apps2); clientAppUsed = (Pick @('Browser', 'Mobile Apps and Desktop clients', 'Mobile Apps and Desktop clients')); location = [pscustomobject]@{ countryOrRegion = (Pick $countries); city = '' }; status = [pscustomobject]@{ errorCode = $(if ($fail) { 50126 } else { 0 }) }; isInteractive = $true; conditionalAccessStatus = 'success' })
+            $sis.Add([pscustomobject]@{ createdDateTime = $t.ToString('o'); userPrincipalName = $u.userPrincipalName; userDisplayName = $u.displayName; appDisplayName = (Pick $apps2); clientAppUsed = (Pick @('Browser', 'Mobile Apps and Desktop clients', 'Mobile Apps and Desktop clients')); location = [pscustomobject]@{ countryOrRegion = $ctry; city = '' }; status = [pscustomobject]@{ errorCode = $(if ($fail) { 50126 } else { 0 }) }; isInteractive = $true; conditionalAccessStatus = 'success' })
         }
         foreach ($k in 1..40) { $u = Pick $active; $sis.Add([pscustomobject]@{ createdDateTime = $now.AddHours(-$rng.Next(160)).ToString('o'); userPrincipalName = $u.userPrincipalName; userDisplayName = $u.displayName; appDisplayName = 'Office 365 Exchange Online'; clientAppUsed = 'Browser'; location = [pscustomobject]@{ countryOrRegion = (Pick @('NG', 'RU', 'BR', 'VN')); city = '' }; status = [pscustomobject]@{ errorCode = 50126 }; isInteractive = $true; conditionalAccessStatus = 'failure' }) }
         $svc = $D.Users | Where-Object { $_.displayName -eq 'svc-scanner' } | Select-Object -First 1
@@ -1266,6 +1261,7 @@ $CollectorScript = {
             'teamwork/devices' { return (& $V $D.Rooms) }
             'sensitivityLabels' { return (& $V $D.Labels) }
             'windowsFeatureUpdateProfiles' { return (& $V $D.FeatureProfiles) }
+            'windowsQualityUpdatePolicies' { return (& $V @([pscustomobject]@{ displayName = 'Windows 11 24H2 - hotpatch pilot'; hotpatchEnabled = $true })) }
             'subscribedSkus' { return (& $V $D.Skus) }
             '^v1\.0/groups/([^/]+)/transitiveMembers' { $ids = $D.GroupMembers[$Matches[1]]; return (& $V @($ids | ForEach-Object { [pscustomobject]@{ id = $_ } })) }
             '^v1\.0/groups' { return (& $V $D.Groups) }
@@ -1943,6 +1939,7 @@ $CollectorScript = {
         }
         Step 'Teams Rooms' { , (Invoke-Graph 'beta/teamwork/devices' -All) }
         Step 'Sensitivity labels' { , (Invoke-Graph 'beta/security/informationProtection/sensitivityLabels' -All) }
+        Step 'Quality update policies' { , (Invoke-Graph 'beta/deviceManagement/windowsQualityUpdatePolicies' -All) }
         Step 'Feature update profiles' { , (Invoke-Graph 'beta/deviceManagement/windowsFeatureUpdateProfiles' -All) }
         # ---- 2.0 -------------------------------------------------------------------------------------
         Step 'Apple push certificate' { Invoke-Graph 'beta/deviceManagement/applePushNotificationCertificate' }
@@ -3157,11 +3154,20 @@ $CollectorScript = {
             $win = @($deviceRows | Where-Object { $_.OS -eq 'Windows' -and $_.OsVersion -match '^10\.0\.\d+\.\d+$' -and $_.DaysSinceSync -lt $cfg.StaleDeviceDays })
             $parsed = @($win | ForEach-Object { $p = $_.OsVersion.Split('.'); [pscustomobject]@{ Release = $_.Release; Build = [int]$p[2]; Ubr = [int]$p[3] } })
             $latest = @{}; foreach ($p in $parsed) { if (-not $latest.ContainsKey($p.Build) -or $p.Ubr -gt $latest[$p.Build]) { $latest[$p.Build] = $p.Ubr } }
+            # Hotpatched devices get a different, lower build than the standard update for the same month, and are
+            # just as protected. Intune doesn't say which device took which, so when a hotpatch policy is on (24H2
+            # and later, build 26100+), the newest lower build that a real group of devices shares counts as current.
+            $hotpatchOn = @((Rows 'Quality update policies') | Where-Object { $_.hotpatchEnabled }).Count -gt 0
             $onLatestTotal = 0
             $v11.UpdateCompliance = @($parsed | Group-Object Release | ForEach-Object {
                     $g = @($_.Group); $b = $g[0].Build; $top = $latest[$b]
-                    $on = @($g | Where-Object { $_.Ubr -ge $top }).Count
-                    [pscustomobject]@{ Release = $_.Name; Devices = $g.Count; LatestBuild = "10.0.$b.$top"; OnLatest = $on; Behind = $g.Count - $on; Percent = Get-Pct $on $g.Count }
+                    $on = @($g | Where-Object { $_.Ubr -ge $top }).Count; $hot = 0; $hotBuild = ''
+                    if ($hotpatchOn -and $b -ge 26100) {
+                        $need = [math]::Max(3, [math]::Ceiling($g.Count * 0.05))
+                        $track = $g | Where-Object { $_.Ubr -lt $top } | Group-Object Ubr | Where-Object { $_.Count -ge $need } | Sort-Object { [int]$_.Name } -Descending | Select-Object -First 1
+                        if ($track) { $hot = $track.Count; $hotBuild = "10.0.$b.$($track.Name)" }
+                    }
+                    [pscustomobject]@{ Release = $_.Name; Devices = $g.Count; LatestBuild = "10.0.$b.$top"; OnLatest = $on + $hot; Hotpatched = $hot; HotpatchBuild = $hotBuild; Behind = $g.Count - $on - $hot; Percent = Get-Pct ($on + $hot) $g.Count }
                 } | Sort-Object Release -Descending)
             $onLatestTotal = ($v11.UpdateCompliance | Measure-Object OnLatest -Sum).Sum
             $v11.UpdatePct = Get-Pct $onLatestTotal $parsed.Count
@@ -3244,7 +3250,7 @@ $CollectorScript = {
                         [pscustomobject]@{ Name = $_.displayName; State = "$($_.state)"
                             IncUsers = @($c.users.includeUsers); ExcUsers = @($c.users.excludeUsers); IncGroups = @($c.users.includeGroups); ExcGroups = @($c.users.excludeGroups); IncRoles = @($c.users.includeRoles); ExcRoles = @($c.users.excludeRoles)
                             Apps = @($c.applications.includeApplications | Where-Object { $_ }); ExcApps = @($c.applications.excludeApplications | Where-Object { $_ }); Platforms = @($c.platforms.includePlatforms | Where-Object { $_ }); ExcPlatforms = @($c.platforms.excludePlatforms | Where-Object { $_ }); ClientApps = @($c.clientAppTypes | Where-Object { $_ })
-                            Locations = @($c.locations.includeLocations | Where-Object { $_ })
+                            Locations = @($c.locations.includeLocations | Where-Object { $_ }); ExcLocations = @($c.locations.excludeLocations | Where-Object { $_ }); SignInRisk = @($c.signInRiskLevels | Where-Object { $_ }); UserRisk = @($c.userRiskLevels | Where-Object { $_ })
                             Grant = @($_.grantControls.builtInControls | Where-Object { $_ }); Operator = "$($_.grantControls.operator)"; Strength = "$($_.grantControls.authenticationStrength.displayName)"
                             Session = $(if ($_.sessionControls.signInFrequency) { "Sign-in every $($_.sessionControls.signInFrequency.value) $($_.sessionControls.signInFrequency.type)" } else { '' }) }
                     })
@@ -3902,6 +3908,7 @@ $CollectorScript = {
                 }
                 $ss = @{}
                 foreach ($sk in @($sets.Keys)) { $ss[$sk] = $sets[$sk] }
+                $ss['Findings'] = @(@($sets.Findings | Select-Object -Skip ([math]::Floor($dd / 5))) + @('Directory sync looks stalled', 'N Intune app(s) failing to install on N+ devices', 'Security defaults and Conditional Access are both off', 'N admin(s) share an account', 'SMTP AUTH is on for the whole tenant', 'N device(s) have the firewall turned off') | Select-Object -First ([math]::Max(0, @($sets.Findings).Count - [math]::Floor($dd / 5) + [math]::Ceiling($dd / 2.2))))
                 if ($dd -eq 1) {
                     $ga = @($sets.GlobalAdmins); if ($ga.Count -gt 1) { $ss['GlobalAdmins'] = @($ga | Select-Object -First ($ga.Count - 1)) }
                     $pv = @($sets.Privileged); if ($pv.Count -gt 1) { $ss['Privileged'] = @($pv | Select-Object -Skip 1) }
@@ -3996,7 +4003,7 @@ $CollectorScript = {
             }
         }
         $changeRows = @($changeList | Sort-Object @{ e = { @{ Worse = 0; Review = 1; Better = 2; Changed = 3 }[$_.Impact] } }, _Order, Area)
-        $historySeries = @($history | ForEach-Object { [pscustomobject]@{ Date = (ConvertTo-DateSafe $_.Taken); Metrics = $_.Metrics } } | Where-Object { $_.Date })
+        $historySeries = @($history | ForEach-Object { [pscustomobject]@{ Date = (ConvertTo-DateSafe $_.Taken); Metrics = $_.Metrics; Sets = $(if ($_.Sets) { [pscustomobject]@{ Findings = @($_.Sets.Findings); GlobalAdmins = @($_.Sets.GlobalAdmins); CaPolicies = @($_.Sets.CaPolicies) } } else { $null }) } } | Where-Object { $_.Date })
         }
         catch { [void]$sync.Notes.Add("AEV could not update change tracking: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))") }
         # Sparklines and deltas for tiles, from snapshot history.
@@ -4878,7 +4885,7 @@ function Invoke-AevHeadless {
     if ($Demo) {
         # the demo tenant comes with its Azure estate and 64 Arc servers, as in the app
         $azSync = [hashtable]::Synchronized(@{ Status = ''; Done = $false; Result = $null; Fatal = $null })
-        try { & $AzureCollectorScript $azSync @{ Token = 'demo'; Version = $AppVersion; Demo = $true; RequiredTags = "$($script:Settings.RequiredTags)" }; if ($azSync.Result) { Merge-AevAzure $m $azSync.Result } } catch { Write-Warning "Demo Azure data: $($_.Exception.Message)" }
+        try { & $AzureCollectorScript $azSync @{ Token = 'demo'; Version = $AppVersion; Demo = $true; RequiredTags = "$($script:Settings.RequiredTags)" }; if ($azSync.Result) { $script:AzureResult = $azSync.Result; Merge-AevAzure $m $azSync.Result } else { Write-Warning "Demo Azure data: $($azSync.Fatal)" } } catch { Write-Warning "Demo Azure data: $($_.Exception.Message)" }
         try { $script:DemoMode = $true; Merge-AevExchange $m (Get-AevExchangeDemo) } catch { Write-Warning "Demo Exchange data: $($_.Exception.Message)" }
     }
     $script:HeadlessAlerts = @(Get-AevNotifications $m $script:Settings.Notify)
@@ -5160,7 +5167,7 @@ $AzureCollectorScript = {
     $arm = 'https://management.azure.com'
     $errs = @{}
     function Invoke-Arm {
-        param([string]$Path, [string]$Method = 'Get', $Body = $null)
+        param([string]$Path, [ValidateSet('Get', 'Post')][string]$Method = 'Get', $Body = $null)   # reads only: the only Posts are queries
         if ($cfg.Demo) { Start-Sleep -Milliseconds 40; return (Get-DemoArm $Path $Method $Body) }
         $uri = if ($Path -like 'https://*') { $Path } else { "$arm$Path" }
         $h = @{ Authorization = "Bearer $($cfg.Token)" }
@@ -5892,7 +5899,7 @@ function Merge-AevAzure {
 
 # What the 2.0 interface receives: the stable export plus the session, settings and tracker it needs.
 # ---------------------------------------------------------------------------------------------
-# 2.0 round 3: Exchange Online (optional, read-only) and opt-in admin actions
+# Exchange Online (optional, read-only)
 # ---------------------------------------------------------------------------------------------
 function Get-AevExchangeDemo {
     $dom = 'harbourline.example'
@@ -6007,165 +6014,6 @@ function Connect-AevExchange {
     catch { Write-AevLog "Exchange: $($_.Exception.Message)"; Send-AevUi @{ type = 'toast'; text = "Exchange Online: $($_.Exception.Message)" } }
 }
 
-# ---- Actions -----------------------------------------------------------------------------------
-# Off unless an admin turns them on in Settings. Each one is previewed, needs a reason, asks for its
-# write permission only when first used, and is written to a local log with what it takes to undo it.
-function Get-AevActionLogPath {
-    $tid = if ($script:Model) { "$($script:Model.TenantId)" } else { 'unknown' }
-    $dir = Join-Path $env:LOCALAPPDATA 'AEV\actions'
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    Join-Path $dir "$tid.jsonl"
-}
-function Get-AevDemoActionSeed {
-    $t = { param($h) (Get-Date).AddHours(-$h).ToUniversalTime().ToString('o') }
-    @(
-        [ordered]@{ id = 'demo-1'; when = (& $t 2.2); by = 'priya.shah@harbourline.example'; action = 'tap'; label = 'Temporary Access Pass'; target = 'hannah.jackson@harbourline.example'; reason = 'New phone, re-register Authenticator'; ok = $true; result = 'Pass issued, valid 60 minutes'; undo = $null; undone = $false }
-        [ordered]@{ id = 'demo-2'; when = (& $t 3.0); by = 'priya.shah@harbourline.example'; action = 'resetMfa'; label = 'Reset MFA'; target = 'hannah.jackson@harbourline.example'; reason = 'Lost phone, ticket 48213'; ok = $true; result = '2 methods removed'; undo = $null; undone = $false }
-        [ordered]@{ id = 'demo-3'; when = (& $t 26.5); by = 'tom.hughes@harbourline.example'; action = 'block'; label = 'Block sign-in'; target = 'elena.chen@harbourline.example'; reason = 'Leaver, last day Friday'; ok = $true; result = 'Sign-in blocked'; undo = [ordered]@{ action = 'unblock'; params = @{}; upn = 'elena.chen@harbourline.example' }; undone = $false }
-        [ordered]@{ id = 'demo-4'; when = (& $t 26.4); by = 'tom.hughes@harbourline.example'; action = 'convertShared'; label = 'Convert to shared mailbox'; target = 'elena.chen@harbourline.example'; reason = 'Leaver, last day Friday'; ok = $true; result = 'Mailbox is now shared'; undo = [ordered]@{ action = 'convertUser'; params = @{}; upn = 'elena.chen@harbourline.example' }; undone = $false }
-        [ordered]@{ id = 'demo-5'; when = (& $t 48.0); by = 'priya.shah@harbourline.example'; action = 'caTemplate'; label = 'Create Conditional Access policy'; target = 'Block legacy authentication (report-only)'; reason = 'Cyber Essentials gap'; ok = $true; result = 'Policy created in report-only'; undo = [ordered]@{ action = 'caDelete'; params = @{ id = 'demo-ca' }; upn = '' }; undone = $false }
-    )
-}
-function Get-AevActionLog {
-    if ($script:DemoMode -or -not $script:Model -or $script:Model.IsDemo) { if (-not $script:DemoActionLog) { $script:DemoActionLog = [System.Collections.ArrayList]@(Get-AevDemoActionSeed) }; return @($script:DemoActionLog) }
-    $p = Get-AevActionLogPath
-    if (-not (Test-Path $p)) { return @() }
-    $rows = @(Get-Content $p -Encoding UTF8 | Where-Object { $_.Trim() } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
-    [array]::Reverse($rows); @($rows | Select-Object -First 500)
-}
-function Add-AevActionLog {
-    param($Entry)
-    if ($script:DemoMode) { if (-not $script:DemoActionLog) { $script:DemoActionLog = [System.Collections.ArrayList]@(Get-AevDemoActionSeed) }; $script:DemoActionLog.Insert(0, $Entry); return }
-    Add-Content -Path (Get-AevActionLogPath) -Value ($Entry | ConvertTo-Json -Depth 6 -Compress) -Encoding UTF8
-}
-function Set-AevActionUndone {
-    param([string]$Id)
-    if ($script:DemoMode) { foreach ($e in $script:DemoActionLog) { if ($e.id -eq $Id) { $e.undone = $true } }; return }
-    $p = Get-AevActionLogPath
-    $lines = @(Get-Content $p -Encoding UTF8 | ForEach-Object { try { $o = $_ | ConvertFrom-Json; if ($o.id -eq $Id) { $o.undone = $true }; $o | ConvertTo-Json -Depth 6 -Compress } catch { $_ } })
-    Set-Content -Path $p -Value $lines -Encoding UTF8
-}
-function Confirm-AevActionScope {
-    param([string]$Scope)
-    $ctx = Get-MgContext
-    if (-not $ctx) { throw 'Sign in first.' }
-    if (@($ctx.Scopes) -contains $Scope) { return }
-    $c = Get-AevSetting 'ClientId'
-    if ($c) { throw "Your app registration needs the $Scope delegated permission, with admin consent, before AEV can do this." }
-    $params = @{ Scopes = @($Scope); NoWelcome = $true; ErrorAction = 'Stop' }
-    if ($ctx.TenantId) { $params['TenantId'] = $ctx.TenantId }
-    Use-AevBrowserSignIn { Connect-MgGraph @params }
-    if (@((Get-MgContext).Scopes) -notcontains $Scope) { throw "The $Scope permission was not granted." }
-}
-function Invoke-AevGraphWrite {
-    param([string]$Method, [string]$Uri, $Body)
-    $p = @{ Method = $Method; Uri = "https://graph.microsoft.com/$Uri"; ErrorAction = 'Stop' }
-    if ($null -ne $Body) { $p['Body'] = ($Body | ConvertTo-Json -Depth 8 -Compress); $p['ContentType'] = 'application/json' }
-    Invoke-MgGraphRequest @p
-}
-function Confirm-AevExchangeSession {
-    if (Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Connected' }) { return }
-    Import-Module ExchangeOnlineManagement -ErrorAction Stop
-    Connect-ExchangeOnline -ShowBanner:$false -UserPrincipalName "$((Get-MgContext).Account)" -ErrorAction Stop
-}
-$AevActionLabels = @{
-    block = 'Block sign-in'; unblock = 'Unblock sign-in'; revoke = 'Sign out everywhere'; resetMfa = 'Reset MFA'; tap = 'Temporary Access Pass'
-    removeLicences = 'Remove licences'; addLicences = 'Restore licences'; removeGroups = 'Remove from groups'; addGroups = 'Restore group membership'
-    retire = 'Retire devices'; wipe = 'Wipe device'; sync = 'Sync device'; removeSecret = 'Remove expired secret'; caTemplate = 'Create Conditional Access policy'; caDelete = 'Delete Conditional Access policy'
-    convertShared = 'Convert to shared mailbox'; convertUser = 'Convert back to user mailbox'; managerAccess = 'Give manager mailbox access'; removeManagerAccess = 'Remove manager mailbox access'
-    autoReply = 'Turn on auto-reply'; autoReplyOff = 'Turn off auto-reply'; hideGal = 'Hide from address list'; showGal = 'Show in address list'; removeForwarding = 'Remove forwarding'; restoreForwarding = 'Restore forwarding'; oneDrive = 'OneDrive handover script'
-}
-$AevCaTemplates = @{
-    legacy = @{ displayName = 'AEV - Block legacy authentication'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All') }; clientAppTypes = @('exchangeActiveSync', 'other') }; grantControls = @{ operator = 'OR'; builtInControls = @('block') } }
-    adminMfa = @{ displayName = 'AEV - Require MFA for admins'; conditions = @{ users = @{ includeRoles = @('62e90394-69f5-4237-9190-012177145e10', 'e8611ab8-c189-46e8-94e1-60213ab1f814', '194ae4cb-b126-40b2-bd5b-6091b380977d', 'f28a1f50-f6e7-4571-818b-6a12f2af6b6c', '29232cdf-9323-42fd-ade2-1d097af3e4de', 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9', '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3', 'fe930be7-5e62-47db-91af-98c3a49a38b1') }; applications = @{ includeApplications = @('All') }; clientAppTypes = @('all') }; grantControls = @{ operator = 'OR'; builtInControls = @('mfa') } }
-    adminPhish = @{ displayName = 'AEV - Phishing-resistant MFA for admins'; conditions = @{ users = @{ includeRoles = @('62e90394-69f5-4237-9190-012177145e10', 'e8611ab8-c189-46e8-94e1-60213ab1f814', '194ae4cb-b126-40b2-bd5b-6091b380977d') }; applications = @{ includeApplications = @('All') }; clientAppTypes = @('all') }; grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } } }
-}
-function Invoke-AevAction {
-    param($Msg)
-    $a = "$($Msg.action)"; $t = $Msg.target; $req = "$($Msg.req)"
-    $upn = "$($t.upn)"; $out = [ordered]@{ ok = $true; result = ''; undo = $null; secret = $null }
-    if (-not $script:Settings.ActionsEnabled -and -not $script:DemoMode) { throw 'Actions are turned off. Turn them on in Settings.' }
-    if (-not "$($Msg.reason)".Trim()) { throw 'Give a reason first.' }
-    if ($script:DemoMode) {
-        Start-Sleep -Milliseconds (350 + (Get-Random -Maximum 500))
-        $out.result = switch ($a) {
-            'block' { $out.undo = @{ action = 'unblock' }; 'Sign-in blocked' } 'revoke' { 'All sessions revoked' } 'resetMfa' { '3 methods removed' }
-            'tap' { $out.secret = 'Hk7#pQ2v'; $out.undo = @{ action = 'tapDelete' }; 'Pass issued, valid 60 minutes' } 'removeLicences' { $out.undo = @{ action = 'addLicences' }; 'Licences removed' }
-            'removeGroups' { $out.undo = @{ action = 'addGroups' }; 'Removed from groups' } 'retire' { 'Retire sent to devices' } 'wipe' { 'Wipe sent' } 'sync' { 'Sync requested' }
-            'convertShared' { $out.undo = @{ action = 'convertUser' }; 'Mailbox is now shared' } 'managerAccess' { $out.undo = @{ action = 'removeManagerAccess'; manager = "$($Msg.params.manager)" }; "Full access given to $($Msg.params.manager)" }
-            'autoReply' { $out.undo = @{ action = 'autoReplyOff' }; 'Auto-reply on' } 'hideGal' { $out.undo = @{ action = 'showGal' }; 'Hidden from the address list' } 'removeForwarding' { 'No forwarding was set' }
-            'oneDrive' { 'Script ready to copy' } 'removeSecret' { 'Secret removed' } 'caTemplate' { $out.undo = @{ action = 'caDelete'; id = 'demo' }; 'Policy created in report-only' }
-            default { 'Done' }
-        }
-    }
-    else {
-        if ($ActionScopes.Contains($a)) { Confirm-AevActionScope $ActionScopes[$a] }
-        $u = [uri]::EscapeDataString($upn)
-        switch ($a) {
-            'block' { Invoke-AevGraphWrite PATCH "v1.0/users/$u" @{ accountEnabled = $false }; $out.result = 'Sign-in blocked'; $out.undo = @{ action = 'unblock' } }
-            'unblock' { Invoke-AevGraphWrite PATCH "v1.0/users/$u" @{ accountEnabled = $true }; $out.result = 'Sign-in unblocked' }
-            'revoke' { Invoke-AevGraphWrite POST "v1.0/users/$u/revokeSignInSessions" $null; $out.result = 'All sessions revoked' }
-            'resetMfa' {
-                $map = @{ '#microsoft.graph.microsoftAuthenticatorAuthenticationMethod' = 'microsoftAuthenticatorMethods'; '#microsoft.graph.fido2AuthenticationMethod' = 'fido2Methods'; '#microsoft.graph.softwareOathAuthenticationMethod' = 'softwareOathMethods'; '#microsoft.graph.emailAuthenticationMethod' = 'emailMethods'; '#microsoft.graph.windowsHelloForBusinessAuthenticationMethod' = 'windowsHelloForBusinessMethods'; '#microsoft.graph.temporaryAccessPassAuthenticationMethod' = 'temporaryAccessPassMethods'; '#microsoft.graph.phoneAuthenticationMethod' = 'phoneMethods' }
-                $ms = @((Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u/authentication/methods" -ErrorAction Stop).value | Where-Object { $map[$_.'@odata.type'] })
-                $n = 0; foreach ($x in @($ms | Sort-Object { $_.'@odata.type' -eq '#microsoft.graph.phoneAuthenticationMethod' })) { try { Invoke-AevGraphWrite DELETE "v1.0/users/$u/authentication/$($map[$x.'@odata.type'])/$($x.id)" $null; $n++ } catch { } }
-                $out.result = "$n method(s) removed. The user registers again at the next sign-in."
-            }
-            'tap' { $r = Invoke-AevGraphWrite POST "v1.0/users/$u/authentication/temporaryAccessPassMethods" @{ lifetimeInMinutes = 60; isUsableOnce = $false }; $out.secret = "$($r.temporaryAccessPass)"; $out.result = 'Pass issued, valid 60 minutes'; $out.undo = @{ action = 'tapDelete'; id = "$($r.id)" } }
-            'tapDelete' { Invoke-AevGraphWrite DELETE "v1.0/users/$u/authentication/temporaryAccessPassMethods/$($Msg.params.id)" $null; $out.result = 'Pass deleted' }
-            'removeLicences' {
-                $usr = Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u`?`$select=id,licenseAssignmentStates" -ErrorAction Stop
-                $direct = @($usr.licenseAssignmentStates | Where-Object { -not $_.assignedByGroup } | ForEach-Object { $_.skuId } | Select-Object -Unique)
-                if ($direct.Count) { Invoke-AevGraphWrite POST "v1.0/users/$u/assignLicense" @{ addLicenses = @(); removeLicenses = @($direct) } | Out-Null }
-                $grp = @($usr.licenseAssignmentStates | Where-Object { $_.assignedByGroup }).Count
-                $out.result = "$($direct.Count) licence(s) removed$(if ($grp) { ". $grp come from groups and go when the user leaves those groups" })"; $out.undo = @{ action = 'addLicences'; skus = $direct }
-            }
-            'addLicences' { Invoke-AevGraphWrite POST "v1.0/users/$u/assignLicense" @{ addLicenses = @($Msg.params.skus | ForEach-Object { @{ skuId = "$_" } }); removeLicenses = @() } | Out-Null; $out.result = 'Licences restored' }
-            'removeGroups' {
-                $uid = (Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u`?`$select=id" -ErrorAction Stop).id
-                $gs = @((Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u/memberOf/microsoft.graph.group?`$select=id,displayName,groupTypes,onPremisesSyncEnabled,mailEnabled,securityEnabled&`$top=999" -ErrorAction Stop).value |
-                        Where-Object { -not $_.onPremisesSyncEnabled -and @($_.groupTypes) -notcontains 'DynamicMembership' -and (-not $_.mailEnabled -or @($_.groupTypes) -contains 'Unified') })
-                $done = @(); foreach ($g in $gs) { try { Invoke-AevGraphWrite DELETE "v1.0/groups/$($g.id)/members/$uid/`$ref" $null; $done += "$($g.id)" } catch { } }
-                $out.result = "Removed from $($done.Count) of $($gs.Count) group(s). Synced, dynamic and distribution groups are left alone."; $out.undo = @{ action = 'addGroups'; groups = $done; userId = $uid }
-            }
-            'addGroups' { foreach ($g in @($Msg.params.groups)) { try { Invoke-AevGraphWrite POST "v1.0/groups/$g/members/`$ref" @{ '@odata.id' = "https://graph.microsoft.com/v1.0/directoryObjects/$($Msg.params.userId)" } } catch { } }; $out.result = 'Group membership restored' }
-            'retire' { $ds = @((Invoke-MgGraphRequest -Uri "https://graph.microsoft.com/v1.0/users/$u/managedDevices?`$select=id,deviceName" -ErrorAction Stop).value); foreach ($d in $ds) { Invoke-AevGraphWrite POST "v1.0/deviceManagement/managedDevices/$($d.id)/retire" $null }; $out.result = "Retire sent to $($ds.Count) device(s)" }
-            'wipe' { Invoke-AevGraphWrite POST "v1.0/deviceManagement/managedDevices/$($t.id)/wipe" @{ keepEnrollmentData = $false; keepUserData = $false }; $out.result = 'Wipe sent' }
-            'sync' { Invoke-AevGraphWrite POST "v1.0/deviceManagement/managedDevices/$($t.id)/syncDevice" $null; $out.result = 'Sync requested' }
-            'removeSecret' { Invoke-AevGraphWrite POST "v1.0/applications/$($t.id)/removePassword" @{ keyId = "$($Msg.params.keyId)" }; $out.result = 'Secret removed' }
-            'caTemplate' {
-                $tpl = $AevCaTemplates["$($Msg.params.template)"]; if (-not $tpl) { throw 'Unknown template.' }
-                $body = $tpl.Clone(); $body.state = 'enabledForReportingButNotEnforced'
-                $bg = "$($script:Settings.BreakGlass)"; if ($bg) { $body.conditions.users.excludeGroups = @($bg -split '[,; ]+' | Where-Object { $_ -match '^[0-9a-f-]{36}$' }) }
-                $r = Invoke-AevGraphWrite POST 'v1.0/identity/conditionalAccess/policies' $body; $out.result = "Created '$($tpl.displayName)' in report-only"; $out.undo = @{ action = 'caDelete'; id = "$($r.id)" }
-            }
-            'caDelete' { Confirm-AevActionScope 'Policy.ReadWrite.ConditionalAccess'; Invoke-AevGraphWrite DELETE "v1.0/identity/conditionalAccess/policies/$($Msg.params.id)" $null; $out.result = 'Policy deleted' }
-            'convertShared' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -Type Shared -ErrorAction Stop; $out.result = 'Mailbox is now shared'; $out.undo = @{ action = 'convertUser' } }
-            'convertUser' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -Type Regular -ErrorAction Stop; $out.result = 'Mailbox is a user mailbox again' }
-            'managerAccess' { Confirm-AevExchangeSession; Add-MailboxPermission -Identity $upn -User "$($Msg.params.manager)" -AccessRights FullAccess -AutoMapping $true -ErrorAction Stop | Out-Null; $out.result = "Full access given to $($Msg.params.manager)"; $out.undo = @{ action = 'removeManagerAccess'; manager = "$($Msg.params.manager)" } }
-            'removeManagerAccess' { Confirm-AevExchangeSession; Remove-MailboxPermission -Identity $upn -User "$($Msg.params.manager)" -AccessRights FullAccess -Confirm:$false -ErrorAction Stop; $out.result = 'Manager access removed' }
-            'autoReply' { Confirm-AevExchangeSession; $txt = "$($Msg.params.message)"; Set-MailboxAutoReplyConfiguration -Identity $upn -AutoReplyState Enabled -InternalMessage $txt -ExternalMessage $txt -ErrorAction Stop; $out.result = 'Auto-reply on'; $out.undo = @{ action = 'autoReplyOff' } }
-            'autoReplyOff' { Confirm-AevExchangeSession; Set-MailboxAutoReplyConfiguration -Identity $upn -AutoReplyState Disabled -ErrorAction Stop; $out.result = 'Auto-reply off' }
-            'hideGal' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -HiddenFromAddressListsEnabled $true -ErrorAction Stop; $out.result = 'Hidden from the address list'; $out.undo = @{ action = 'showGal' } }
-            'showGal' { Confirm-AevExchangeSession; Set-Mailbox -Identity $upn -HiddenFromAddressListsEnabled $false -ErrorAction Stop; $out.result = 'Shown in the address list again' }
-            'removeForwarding' {
-                Confirm-AevExchangeSession; $mb = Get-Mailbox -Identity $upn -ErrorAction Stop
-                $was = @{ smtp = "$($mb.ForwardingSmtpAddress)"; addr = "$($mb.ForwardingAddress)"; keep = [bool]$mb.DeliverToMailboxAndForward }
-                if (-not $was.smtp -and -not $was.addr) { $out.result = 'No forwarding was set' }
-                else { Set-Mailbox -Identity $upn -ForwardingSmtpAddress $null -ForwardingAddress $null -ErrorAction Stop; $out.result = "Forwarding to $($was.smtp)$($was.addr) removed"; $out.undo = @{ action = 'restoreForwarding'; was = $was } }
-            }
-            'restoreForwarding' { Confirm-AevExchangeSession; $w = $Msg.params.was; if ($w.smtp) { Set-Mailbox -Identity $upn -ForwardingSmtpAddress $w.smtp -DeliverToMailboxAndForward ([bool]$w.keep) -ErrorAction Stop } elseif ($w.addr) { Set-Mailbox -Identity $upn -ForwardingAddress $w.addr -DeliverToMailboxAndForward ([bool]$w.keep) -ErrorAction Stop }; $out.result = 'Forwarding restored' }
-            'oneDrive' { $out.result = 'Script ready to copy' }
-            default { throw "Unknown action '$a'." }
-        }
-    }
-    $entry = [ordered]@{ id = [guid]::NewGuid().ToString(); when = (Get-Date).ToUniversalTime().ToString('o'); by = "$(if ($script:DemoMode) { 'you (demo)' } else { (Get-MgContext).Account })"; action = $a; label = "$($AevActionLabels[$a])"; target = "$(if ($upn) { $upn } else { $t.name })"; reason = "$($Msg.reason)"; ok = $true; result = $out.result; undo = $out.undo; undone = $false; ref = "$($Msg.undoOf)" }
-    if ($out.undo) { $entry.undo = [ordered]@{ action = $out.undo.action; params = $out.undo; upn = $upn } }
-    Add-AevActionLog $entry
-    if ($Msg.undoOf) { Set-AevActionUndone "$($Msg.undoOf)" }
-    [ordered]@{ type = 'actionResult'; req = $req; ok = $true; result = $out.result; secret = $out.secret; entry = $entry }
-}
-
 function Get-AevUiPayload {
     param($Model, [switch]$Demo)
     $data = ConvertTo-AevExportObject $Model
@@ -6183,7 +6031,7 @@ function Get-AevUiPayload {
         notify = $script:Settings.Notify; webhooks = [ordered]@{ teams = [bool]"$($script:Settings.Webhooks.Teams)"; slack = [bool]"$($script:Settings.Webhooks.Slack)"; generic = [bool]"$($script:Settings.Webhooks.Generic)" }
     }
     $data['tracker'] = [ordered]@{ actions = $script:Settings.Actions; risk = $script:Settings.Risk }
-    $data['admin'] = [ordered]@{ actionsEnabled = [bool]($script:Settings.ActionsEnabled -or $script:DemoMode); exchange = [bool]$Model.ExchangeConnected; log = @(try { Get-AevActionLog } catch { }); scopes = $ActionScopes }
+    $data['exchange'] = [bool]$Model.ExchangeConnected
     $data
 }
 
@@ -10031,6 +9879,7 @@ function Invoke-CaWhatIf {
         elseif (-not $appOk) { $applies = 'No'; $why = 'App not in scope' }
         elseif (-not $platOk) { $applies = 'No'; $why = 'Platform not in scope' }
         elseif (-not $clientOk) { $applies = 'No'; $why = 'Client app not in scope' }
+        elseif (@($p.SignInRisk | Where-Object { $_ }).Count -or @($p.UserRisk | Where-Object { $_ }).Count) { $applies = 'Depends'; $why = 'Only when Entra ID Protection sees risk'; $depends = $true }
         elseif (@($p.Locations).Count -and -not (@($p.Locations) -contains 'All')) { $applies = 'Depends'; $why = 'Depends on sign-in location'; $depends = $true }
         $grantTxt = (@($p.Grant) + @($(if ($p.Strength) { "strength: $($p.Strength)" })) | Where-Object { $_ }) -join " $($p.Operator) "
         if ($applies -eq 'Yes' -and $p.State -eq 'enabled') {
@@ -10041,7 +9890,7 @@ function Invoke-CaWhatIf {
     $summary = if ($blocked) { 'Blocked - at least one enabled policy blocks this sign-in.' }
     elseif ($grants.Count) { "Allowed if the user satisfies: $((($grants | Select-Object -Unique) | ForEach-Object { ConvertTo-WordsUi $_ }) -join ', ')." }
     else { 'Allowed with no Conditional Access requirements. If this should be protected, that is a gap.' }
-    if ($depends) { $summary += ' Some policies depend on the sign-in location, which AEV cannot evaluate.' }
+    if ($depends) { $summary += ' Some policies depend on the sign-in location or risk, which AEV cannot evaluate.' }
     [pscustomobject]@{ Summary = $summary; Blocked = $blocked; Gap = (-not $blocked -and -not $grants.Count); Rows = @($rows | Sort-Object _Order, Policy) }
 }
 function ConvertTo-WordsUi { param($t) switch ("$t") { 'mfa' { 'MFA' } 'compliantDevice' { 'compliant device' } 'domainJoinedDevice' { 'hybrid-joined device' } 'approvedApplication' { 'approved app' } 'compliantApplication' { 'app protection policy' } 'passwordChange' { 'password change' } default { "$t" } } }
@@ -12715,6 +12564,60 @@ function Export-AevEvidencePack {
     catch { $alt = [IO.Path]::ChangeExtension($dlg.FileName, '.html'); [IO.File]::WriteAllText($alt, $html, [Text.UTF8Encoding]::new($false)); Start-Process $alt }
     Send-AevUi @{ type = 'toast'; text = "Saved $([IO.Path]::GetFileName($dlg.FileName))" }
 }
+# On-demand lookups for the detail panel: who is in a group, what a person belongs to, where a group is used.
+# GET requests only, on a background runspace so the window never freezes.
+$AevLookupScript = {
+    param($Token, $Kind, $Id)
+    $ErrorActionPreference = 'Stop'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $h = @{ Authorization = "Bearer $Token"; ConsistencyLevel = 'eventual' }
+    $get = { param($u, [int]$max = 1000) $out = @(); $n = "https://graph.microsoft.com/$u"; while ($n -and $out.Count -lt $max) { $r = Invoke-RestMethod -Uri $n -Headers $h -Method Get; if ($r.PSObject.Properties['value']) { $out += @($r.value) } else { return $r }; $n = $r.'@odata.nextLink' }; , $out }
+    $part = { param($sb) try { @{ ok = $true; v = (& $sb) } } catch { @{ ok = $false; v = @(); e = "$($_.Exception.Message)" } } }
+    $e = [uri]::EscapeDataString($Id)
+    $gaps = New-Object System.Collections.Generic.List[string]
+    if ($Kind -eq 'user') {
+        $g = & $part { & $get "v1.0/users/$e/transitiveMemberOf/microsoft.graph.group?`$select=id,displayName,groupTypes,mailEnabled,securityEnabled&`$count=true&`$top=999" }
+        $a = & $part { & $get "v1.0/users/$e/appRoleAssignments?`$top=999" }
+        if (-not $g.ok) { $gaps.Add("Groups: $($g.e)") }; if (-not $a.ok) { $gaps.Add("Apps: $($a.e)") }
+        return [ordered]@{ groups = @($g.v | ForEach-Object { [ordered]@{ id = "$($_.id)"; name = "$($_.displayName)" } }); apps = @($a.v | ForEach-Object { "$($_.resourceDisplayName)" } | Sort-Object -Unique); gaps = $gaps.ToArray() }
+    }
+    if ($Kind -eq 'group') {
+        $m = & $part { & $get "v1.0/groups/$e/transitiveMembers/microsoft.graph.user?`$select=displayName,userPrincipalName&`$count=true&`$top=999" 5000 }
+        $a = & $part { & $get "v1.0/groups/$e/appRoleAssignments?`$top=999" }
+        $l = & $part { & $get "v1.0/groups/${e}?`$select=assignedLicenses" }
+        if (-not $m.ok) { $gaps.Add("Members: $($m.e)") }; if (-not $a.ok) { $gaps.Add("Apps: $($a.e)") }; if (-not $l.ok) { $gaps.Add("Licences: $($l.e)") }
+        $intune = @()
+        foreach ($src in @(@('Compliance policy', 'v1.0/deviceManagement/deviceCompliancePolicies?$expand=assignments&$select=id,displayName'), @('Device configuration', 'v1.0/deviceManagement/deviceConfigurations?$expand=assignments&$select=id,displayName'), @('Settings catalog', 'beta/deviceManagement/configurationPolicies?$expand=assignments&$select=id,name'), @('App', 'beta/deviceAppManagement/mobileApps?$expand=assignments&$select=id,displayName&$filter=isAssigned eq true'))) {
+            $u = $src[1]; $r = & $part { & $get $u 2000 }
+            if (-not $r.ok) { $gaps.Add("$($src[0]): $($r.e)"); continue }
+            foreach ($p in @($r.v)) { foreach ($as in @($p.assignments)) { if ("$($as.target.groupId)" -eq $Id) { $intune += [ordered]@{ kind = $src[0]; name = "$($p.displayName)$($p.name)"; how = $(if ("$($as.target.'@odata.type')" -match 'exclusion') { 'Excluded' } elseif ($as.intent) { "$($as.intent)" } else { 'Assigned' }) } } } }
+        }
+        return [ordered]@{ members = @($m.v | ForEach-Object { [ordered]@{ name = "$($_.displayName)"; upn = "$($_.userPrincipalName)" } }); apps = @($a.v | ForEach-Object { "$($_.resourceDisplayName)" } | Sort-Object -Unique); skus = @(if ($l.ok) { $l.v.assignedLicenses | ForEach-Object { "$($_.skuId)" } }); intune = $intune; gaps = $gaps.ToArray() }
+    }
+}
+$script:Lookups = New-Object System.Collections.ArrayList
+function Start-AevLookup {
+    param($Msg)
+    if ($script:DemoMode -or -not (Get-MgContext)) { return }
+    if ("$($Msg.kind)" -notin 'user', 'group') { return }
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript($AevLookupScript.ToString()).AddArgument((Get-GraphToken)).AddArgument("$($Msg.kind)").AddArgument("$($Msg.id)")
+    [void]$script:Lookups.Add([pscustomobject]@{ PS = $ps; Handle = $ps.BeginInvoke(); Req = "$($Msg.req)" })
+    if (-not $script:LookupTimer) {
+        $script:LookupTimer = [Windows.Threading.DispatcherTimer]::new(); $script:LookupTimer.Interval = [timespan]::FromMilliseconds(150)
+        $script:LookupTimer.Add_Tick({
+                foreach ($j in @($script:Lookups)) {
+                    if (-not $j.Handle.IsCompleted) { continue }
+                    [void]$script:Lookups.Remove($j)
+                    try { $r = @($j.PS.EndInvoke($j.Handle))[0]; Send-AevUi @{ type = 'lookup'; req = $j.Req; ok = $true; data = $r } }
+                    catch { Send-AevUi @{ type = 'lookup'; req = $j.Req; ok = $false; error = "$($_.Exception.InnerException.Message)" } }
+                    finally { $j.PS.Dispose() }
+                }
+                if (-not $script:Lookups.Count) { $script:LookupTimer.Stop() }
+            })
+    }
+    $script:LookupTimer.Start()
+}
 function Invoke-AevUiMessage {
     param([string]$Json)
     $m = $Json | ConvertFrom-Json
@@ -12770,13 +12673,7 @@ function Invoke-AevUiMessage {
         'classic' { $script:V2Failed = $true; $script:V2Win.Close() }
         'connectAzure' { $Window = $script:V2Win; Invoke-AzureConnect }
         'connectExchange' { Connect-AevExchange }
-        'setActionsEnabled' { $script:Settings.ActionsEnabled = [bool]$m.enabled; Save-AevSettings; Send-AevUi @{ type = 'admin'; actionsEnabled = [bool]$script:Settings.ActionsEnabled; log = @(Get-AevActionLog) } }
-        'action' {
-            try { $r = Invoke-AevAction $m }
-            catch { $r = [ordered]@{ type = 'actionResult'; req = "$($m.req)"; ok = $false; result = "$($_.Exception.Message)" }; try { Add-AevActionLog ([ordered]@{ id = [guid]::NewGuid().ToString(); when = (Get-Date).ToUniversalTime().ToString('o'); by = "$((Get-MgContext).Account)"; action = "$($m.action)"; label = "$($AevActionLabels["$($m.action)"])"; target = "$($m.target.upn)$($m.target.name)"; reason = "$($m.reason)"; ok = $false; result = "$($_.Exception.Message)"; undo = $null; undone = $false }) } catch { } }
-            $r['log'] = @(Get-AevActionLog)
-            Send-AevUi $r
-        }
+        'lookup' { Start-AevLookup $m }
         'setAction' {
             $key = "$($m.key)"; if (-not $key) { return }
             if ($m.action) { $script:Settings.Actions[$key] = @{ Owner = "$($m.action.Owner)"; Due = "$($m.action.Due)"; Status = "$($m.action.Status)"; Ticket = "$($m.action.Ticket)"; Notes = "$($m.action.Notes)"; Finding = "$($m.action.Finding)"; Updated = (Get-Date).ToString('yyyy-MM-dd HH:mm') } }
