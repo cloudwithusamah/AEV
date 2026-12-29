@@ -35,7 +35,7 @@ All notable changes to AEV are documented here. The format follows [Keep a Chang
 - **Watch list**: star a person, device, app, group or policy and see on Today when it changes.
 - **Hide names**: one button blurs people, devices and addresses for screenshots and calls.
 - **Tenants side by side**, a first-run tour, and a Today page you can rearrange.
-- **Config history** (TenantTrail, folded in): AEV saves Conditional Access, named locations, authentication strengths and methods, tenant and cross-tenant settings, compliance policies and device configurations at every refresh, compares them with the last copy, and shows what changed, who changed it (from the Entra and Intune audit logs) and whether it weakened or strengthened security. A change that weakens security is a finding.
+- **TenantTrail**, built in: AEV saves Conditional Access, named locations, authentication strengths and methods, tenant and cross-tenant settings, compliance policies and device configurations at every refresh, compares them with the last copy, and shows what changed, who changed it (from the Entra and Intune audit logs) and whether it weakened or strengthened security. A change that weakens security is a finding.
 - **Sign-in errors explained**: failed sign-ins grouped by AADSTS code with what each one means and what to do, on the People page and on every person's page.
 - **Access settings**: named locations, authentication strengths, cross-tenant access and access reviews. New read-only permission: AccessReview.Read.All.
 - **Exchange Online** (optional, needs the ExchangeOnlineManagement module): mail flow rules, connectors, mailbox forwarding, delegations, DKIM, automatic forwarding and the preset security policies, with findings.

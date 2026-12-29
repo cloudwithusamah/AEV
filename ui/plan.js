@@ -24,7 +24,7 @@ const FIX_META = [
   [/standing access|assignments? looks? unused|admin role/i, 1, 'Assign the role again. Keep a second Global Administrator signed in while you change this.', ['UnusedAdmins', null, 'Rights nobody uses']],
   [/privileged accounts? (?:is|are) synced/i, 3, 'Assign the role to the synced account again.', ['PrivilegedRoles', null, 'Admin roles']],
   [/daily-use/i, 2, 'Give the everyday account its role back.', ['AdminHygiene', null, 'Accounts to split']],
-  [/weakened security/i, 1, 'Put the setting back to what it was. The before and after values are in Config history.', ['ConfigChanges', r => r.Risk === 'Weakens', 'Changes that weakened security']],
+  [/weakened security/i, 1, 'Put the setting back to what it was. The before and after values are in TenantTrail.', ['ConfigChanges', r => r.Risk === 'Weakens', 'Changes that weakened security']],
   [/flagged at risk/i, 1, 'A password reset can\'t be undone, but the person can sign in as soon as they have the new one.', ['RiskyUsers', null, 'People at risk']],
   [/security alert/i, 2, 'Nothing to undo. This is an investigation.', ['Alerts', r => r.Status !== 'Resolved', 'Open alerts']],
   [/MDM push certificate/i, 1, 'Renew with the same Apple ID. A new certificate from a different one means enrolling every Apple device again.', ['AppleTokens', null, 'Apple certificates and tokens']],

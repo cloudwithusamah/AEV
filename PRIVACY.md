@@ -23,7 +23,7 @@ AEV is a desktop tool. It has **no server, no telemetry and no analytics**. The 
 |---|---|
 | `%APPDATA%\AEV\settings.json` | Your settings, saved views, saved tenants, action tracker, accepted risks, webhook links and when you accepted the terms |
 | `%APPDATA%\AEV\v2-state.json` | Your plan, boards, watch list, pinned questions, column choices, notes you write on people and things, questionnaire answers you edit and the steps you tick off in a stolen account check |
-| `%LOCALAPPDATA%\AEV\history` | Snapshots taken at each refresh: headline numbers, the names of open issues, Global Admins and policies, and a copy of policy settings, used by the time machine and Setting changes |
+| `%LOCALAPPDATA%\AEV\history` | Snapshots taken at each refresh: headline numbers, the names of open issues, Global Admins and policies, and a copy of policy settings, used by the time machine and TenantTrail |
 | `%LOCALAPPDATA%\AEV\WebView2` | The working folder of the Microsoft Edge WebView2 control that draws the interface |
 | `%LOCALAPPDATA%\AEV\aev.log` | Error log. It does not contain tokens. |
 | Microsoft's token caches | Managed by the Microsoft Graph and Az PowerShell modules |

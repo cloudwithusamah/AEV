@@ -4277,7 +4277,7 @@ $CollectorScript = {
             New-Section 'AccessReviews' 'Access reviews' $v3.AccessReviews 'Recurring reviews of groups, apps and roles.' @('Access reviews')
         )
         Add-ToPage 'Changes' -Sections @(
-            New-Section 'ConfigChanges' 'Config history' $v3.ConfigChanges 'Changes to Conditional Access, named locations, authentication, tenant settings, compliance and device configuration between refreshes, with who made them from the audit log.' @('Conditional Access', 'Policy audit', 'Intune audit')
+            New-Section 'ConfigChanges' 'TenantTrail' $v3.ConfigChanges 'Changes to Conditional Access, named locations, authentication, tenant settings, compliance and device configuration between refreshes, with who made them from the audit log.' @('Conditional Access', 'Policy audit', 'Intune audit')
             New-Section 'ConfigAudit' 'Policy audit log' $v3.ConfigAudit 'Entra policy and Intune audit events from the last 7 days.' @('Policy audit', 'Intune audit')
         )
 
