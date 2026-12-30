@@ -161,6 +161,23 @@ jobs:
           if ("$($lines[0])" -notmatch '[1-9]\d* passed, 0 failed') { exit 1 }
           if ("$($lines[0])" -notmatch 'store edition') { Write-Host '::error::The self-test did not run as the Store edition'; exit 1 }
 
+      - name: 2.0 interface self-test from inside the package
+        shell: powershell
+        env:
+          AEV_SELFTEST_UI: '2'
+        run: |
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\aev.exe'
+          $outDir = Join-Path $PWD 'out\store\v2'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          Start-Process -FilePath $alias -ArgumentList @('-Demo', '-AcceptTerms', '-SelfTest', '-OutputPath', $outDir)
+          $result = Join-Path $outDir 'selftest-ui.txt'
+          for ($i = 0; $i -lt 180 -and -not (Test-Path $result); $i++) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $result)) { throw 'The 2.0 window in the packaged app did not finish its self-test within 6 minutes.' }
+          Start-Sleep -Seconds 2
+          $lines = @(Get-Content $result)
+          $lines | ForEach-Object { if ($_ -like 'FAIL*') { Write-Host "::error::$_" } else { Write-Host $_ } }
+          if ("$($lines[0])" -notmatch '[1-9]\d* passed, 0 failed') { exit 1 }
+
       - name: Upload the Store package
         if: always()
         uses: actions/upload-artifact@v7
@@ -174,16 +191,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: aev-store-screenshots
-          path: out/store/shots/store-*.png
+          path: |
+            out/store/shots/store-*.png
+            out/store/v2/*.png
           if-no-files-found: ignore
-
-  ui-smoke:
-    # 2.0 interface: every page on the demo data, light and dark, no script errors
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
-      - run: node tests/ui-smoke.js

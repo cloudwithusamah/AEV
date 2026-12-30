@@ -2,7 +2,7 @@
 
 All notable changes to AEV are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and AEV uses [Semantic Versioning](https://semver.org/).
 
-## [2.0.0] - 2027-01-15 (unreleased)
+## [2.0.0] - 2026-12-30
 
 ### Added
 - **A new interface.** Your estate drawn as a place: eight areas as blocks of buildings, a red roof for each high-priority issue. Drawn with HTML in Microsoft Edge WebView2 inside the same app. Themes: light, dark, true black and high contrast, with a choice of accent colour. `-ClassicUI` (or a missing WebView2 runtime) opens the 1.x interface.
